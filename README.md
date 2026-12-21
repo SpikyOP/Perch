@@ -4,6 +4,30 @@ A small, always-on-top Windows 11 assistant for typed requests, local dictation 
 
 **Emergency stop — Ctrl + Alt + F9.** Move the mouse or press a key during the three-second input countdown to cancel. Stop cannot recall a request already transmitted or undo input Windows has accepted.
 
+## [Download Perch for Windows 11 x64](https://github.com/SpikyOP/Perch/releases/tag/portable-0a849a6)
+
+Sign in to GitHub with access to this private repository. Save the [portable ZIP](https://github.com/SpikyOP/Perch/releases/download/portable-0a849a6/Perch-Windows11-x64-0a849a6.zip) and [SHA-256 checksum](https://github.com/SpikyOP/Perch/releases/download/portable-0a849a6/Perch-Windows11-x64-0a849a6.zip.sha256) in the same folder.
+
+**Verify before extracting.** Open PowerShell in that folder and run
+
+```powershell
+& {
+    $zip = '.\Perch-Windows11-x64-0a849a6.zip'
+    $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop).Split(' ')[0]
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($actual -ne $expected) { throw 'SHA-256 mismatch. Do not open the ZIP.' }
+    "Verified SHA-256: $actual"
+}
+```
+
+Continue only if verification succeeds. If it fails, download both files again from the same release.
+
+1. Right-click the ZIP in File Explorer and choose **Extract All**.
+2. Open the extracted **Perch** folder and double-click **Perch.exe**. Keep **Perch.exe.config** beside it.
+3. Try `/mark 200 200` in **Ask** without an API key. See **SETUP.txt** for more options.
+
+The portable app is unsigned and requires .NET Framework 4.8 or later. No installer or compiler is needed.
+
 ## What runs where
 
 Perch runs as a single C# Windows Forms process in your signed-in Windows 11 x64 desktop session. You can build it and use local commands offline. There is no Perch server to deploy, database to maintain or local language model to install.
