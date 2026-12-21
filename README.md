@@ -4,9 +4,20 @@ A small, always-on-top Windows 11 assistant for typed requests, local dictation 
 
 **Emergency stop — Ctrl + Alt + F9.** Move the mouse or press a key during the three-second input countdown to cancel. Stop cannot recall a request already transmitted or undo input Windows has accepted.
 
+## What runs where
+
+Perch runs as a single C# Windows Forms process in your signed-in Windows 11 x64 desktop session. You can build it and use local commands offline. There is no Perch server to deploy, database to maintain or local language model to install.
+
+| Component | What it uses |
+| --- | --- |
+| Build and runtime | [build.cmd](build.cmd) compiles the C# sources for x64 with the installed .NET Framework compiler. [Perch.exe.config](src/Perch.exe.config) targets .NET Framework 4.8. The build uses framework assemblies and downloads no packages. |
+| Screen and input | [Desktop.cs](src/Desktop.cs) uses Windows Forms for display selection and overlays, System.Drawing for screen capture and PNG encoding, and Win32 APIs for hotkeys, window checks and mouse or keyboard input. It needs an interactive desktop. |
+| Speech | System.Speech is required to build. Dictation uses the default microphone and an installed Windows desktop recognizer for the current language. [Spoken replies](src/Voice.cs) use an installed voice and the default audio output. Both run locally. |
+| Model requests | [Provider.cs](src/Provider.cs) uses .NET `HttpClient` to call OpenAI directly over HTTPS. Natural-language planning and image questions require internet access, your own API key and access to the selected model. See [model setup and billing](#optional-model-requests). |
+
 ## Build and run
 
-Use an interactive Windows 11 x64 desktop with .NET Framework 4.8 or later, its Framework64 C# compiler, Windows Forms and System.Speech. Dictation also needs a working default microphone and a matching installed Windows desktop speech recognizer. No NuGet packages, installer, administrator privileges or account are needed for local commands.
+Use .NET Framework 4.8 or later with its Framework64 C# compiler. Local commands require no OpenAI account, installer or administrator privileges. The test suite also needs working Windows speech synthesis.
 
 From PowerShell in the repository root, with any running copy closed, run
 
@@ -16,6 +27,15 @@ From PowerShell in the repository root, with any running copy closed, run
 ```
 
 Use `.\build.cmd` for just the app. PowerShell users who can run scripts can also use `.\build.ps1 -Test`. Both paths use the same compiler command, write into `build\` and perform no downloads. Keep `Perch.exe.config` beside the executable. If the compiler or System.Speech assembly is missing, the build fails. Windows PowerShell may block scripts on some machines. Use the batch command without changing policy.
+
+## How a request works
+
+1. **Draft and route.** [App.cs](src/App.cs) keeps the editable draft and task state in memory. Dictation appends one phrase. When you submit, [Core.cs](src/Core.cs) routes `/screen` to a local preview and other slash commands to the local parser. Invalid slash commands stop there.
+2. **Review what leaves the computer.** For a model request, [Planning.cs](src/Planning.cs) shows the model and prompt. If you selected **Screen once**, Perch hides the panel, captures one display and previews that image. Only after approval does it encode the same snapshot as a PNG and include it in the request. Text-only calls still include display dimensions and the allowed commands.
+3. **Validate the plan locally.** Perch expects a JSON answer and a list of zero to five commands. It checks every proposed command with the same parser used for local input before running any step. The model has no direct desktop access. [Review.cs](src/Review.cs) presents separate decisions for sending data and performing actions.
+4. **Dispatch and check.** An approved annotation draws a temporary overlay. For input, Perch waits three seconds, rechecks the target, display and user activity, then consumes a one-use approval before calling Windows `SendInput`. Windows accepting the input does not establish that the intended change occurred. You check the result.
+
+By default a model request ends after one reply and any approved steps. In [multi-round mode](#continue-a-model-task-across-rounds), [Rounds.cs](src/Rounds.cs) tracks the budget and prior steps. A follow-up requires your observation and a new transmission review. See [Architecture](ARCHITECTURE.md) for the response format, cancellation rules and display coordinate calculations.
 
 ## First session
 
