@@ -10,6 +10,9 @@ using System.Web.Script.Serialization;
 
 namespace Perch {
     internal sealed class Fake : HttpMessageHandler {
+        // Inert markers for checking which bearer value reaches this in-memory handler.
+        public const string DirectMarker="offline-direct", RouterMarker="sk-or-offline";
+        public bool Routed;
         public int Calls;
         public string Body,Raw;
         public string Phase {get;set;}
@@ -19,10 +22,14 @@ namespace Perch {
         public HttpStatusCode Code=HttpStatusCode.OK;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token) {
             Calls++;
-            if(req.Headers.Authorization!=null || req.Method!=HttpMethod.Post) throw new Exception("Unexpected headers or method");
-            if(req.RequestUri.AbsoluteUri!="https://api.openai.com/v1/chat/completions" ||
+            string expected=Routed?"https://openrouter.ai/api/v1/chat/completions":"https://api.openai.com/v1/chat/completions";
+            var auth=req.Headers.Authorization;
+            if(auth==null || auth.Scheme!="Bearer" || auth.Parameter!=(Routed?RouterMarker:DirectMarker))
+                throw new Exception("Unexpected bearer routing");
+            if(req.Method!=HttpMethod.Post || req.RequestUri.AbsoluteUri!=expected ||
                 req.Content.Headers.ContentType.MediaType!="application/json") throw new Exception("Unexpected route or media type");
             Body=await req.Content.ReadAsStringAsync();
+            if(Body.Contains(DirectMarker) || Body.Contains(RouterMarker)) throw new Exception("Bearer leaked into body");
             if(Hold) await Task.Delay(30000,token);
             if(CancelOnSend!=null) {
                 CancelOnSend.Cancel();
@@ -39,7 +46,7 @@ namespace Perch {
     internal static partial class Tests {
         static Reply Ask(Fake fake,bool consent,byte[] png,CancellationToken token=default(CancellationToken)) {
             Consent scope=consent?(png==null?Consent.Text:Consent.TextAndScreen):Consent.None;
-            return Provider.Ask(null,Payload.Mini,"test",size,png,scope,token,fake).GetAwaiter().GetResult();
+            return Provider.Ask(Service.Direct,Fake.DirectMarker,Payload.Mini,"test",size,png,scope,token,fake).GetAwaiter().GetResult();
         }
         static void Extensions() {
             Check(!Desktop.BlocksDispatch(179) && Desktop.BlocksDispatch(17) && Desktop.BlocksDispatch(1) &&

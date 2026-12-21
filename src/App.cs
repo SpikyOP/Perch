@@ -16,7 +16,7 @@ namespace Perch {
         readonly ListBox log;
         readonly Button go,mic,pause;
         readonly CheckBox screen,speak,continueTask;
-        readonly ComboBox monitors,models;
+        readonly ComboBox monitors,providers,models;
         readonly Voice voice=new Voice();
         readonly HttpMessageHandler local;
         void Silence() {try {voice.Dispose();} catch(Exception) {Status("Could not close speech output");}}
@@ -65,20 +65,34 @@ namespace Perch {
             log=Style.Put(history,new ListBox {BackColor=Style.Panel,ForeColor=Style.Text,BorderStyle=BorderStyle.None,
                 HorizontalScrollbar=true,IntegralHeight=false},0,40,378,250);
             Style.Button(history,"Clear history",0,309,148,delegate {log.Items.Clear();});
-            Style.Label(connection,"OpenAI model",0,0,120,36,Style.Mint);
-            models=Style.Put(connection,new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList},124,6,254,28);
-            models.Items.AddRange(new object[]{Payload.Mini,Payload.Astra});
-            models.SelectedIndex=0;
-            Style.Label(connection,"Session API key   •   kept in memory",0,42,378,32,Style.Muted);
+            Style.Label(connection,"Provider",0,0,104,36,Style.Mint);
+            providers=Style.Put(connection,new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList},108,6,270,28);
+            providers.Items.AddRange(new object[]{Service.Direct,Service.Router});
+            Style.Label(connection,"Model",0,40,104,36,Style.Mint);
+            models=Style.Put(connection,new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList},108,46,270,28);
+            var keyLabel=Style.Label(connection,"",0,82,378,30,Style.Muted);
             key=Style.Put(connection,new TextBox {UseSystemPasswordChar=true,BackColor=Style.Panel,ForeColor=Style.Text,
-                BorderStyle=BorderStyle.FixedSingle,MaxLength=512},0,80,378,32);
-            Style.Button(connection,"Forget key",0,120,130,delegate {key.Clear();key.ClearUndo();});
-            Style.Label(connection,"Only approved requests go to api.openai.com. Usage may incur charges. Each follow-up shows the context to share.\n\nDictation uses Windows desktop speech recognition. Only the editable transcript can be shared. No audio is sent by Perch.",0,166,375,174,Style.Muted);
+                BorderStyle=BorderStyle.FixedSingle,MaxLength=512},0,116,378,32);
+            Style.Button(connection,"Forget key",0,155,130,delegate {ForgetKey();});
+            var destination=Style.Label(connection,"",0,195,378,150,Style.Muted);
+            providers.SelectedIndexChanged+=delegate {
+                ForgetKey();
+                var service=(Service)providers.SelectedItem;
+                models.Items.Clear();
+                models.Items.AddRange(service.Models);
+                models.SelectedIndex=0;
+                keyLabel.Text=service.Name+" API key   •   this session only";
+                destination.Text="Destination: "+service.Endpoint.Host+
+                    (service==Service.Router?"\nOpenRouter forwards approved content to OpenAI.":"\nApproved requests go directly to OpenAI.")+
+                    "\nUsage may be billed. Switching providers clears the key. Check each prompt and optional image before sending. Audio stays local.";
+            };
+            providers.SelectedIndex=0;
             pause=Style.Button(this,"Pause",16,460,180,Pause);
             Style.Button(this,"Stop",204,460,190,delegate {Stop(false);},Style.Red);
             Style.Label(this,"Ctrl + Alt + F10   Show      /      Ctrl + Alt + F9   Stop",16,499,380,34,Style.Muted);
             Page(ask);
         }
+        void ForgetKey() {key.Clear();key.ClearUndo();}
         void Page(Panel page) {
             ask.Visible=page==ask;connection.Visible=page==connection;history.Visible=page==history;
             if(page==ask) draft.Focus();
@@ -119,7 +133,7 @@ namespace Perch {
             if(log.Items.Count>200) log.Items.RemoveAt(200);
         }
         void Busy(bool value) {
-            busy=value;go.Enabled=mic.Enabled=draft.Enabled=monitors.Enabled=models.Enabled=continueTask.Enabled=screen.Enabled=key.Enabled=!value && !paused;
+            busy=value;go.Enabled=mic.Enabled=draft.Enabled=monitors.Enabled=providers.Enabled=models.Enabled=continueTask.Enabled=screen.Enabled=key.Enabled=!value && !paused;
             pause.Text=paused?"Resume":"Pause";
         }
         void HideMarker() {if(marker!=null) {marker.Close();marker.Dispose();marker=null;}}

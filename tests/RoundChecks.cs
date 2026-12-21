@@ -5,7 +5,7 @@ using System.Threading;
 namespace Perch {
     internal static partial class Tests {
         static Reply RoundCall(Fake f,string model=Payload.Astra) {
-            return Provider.Ask(null,model,"goal",size,null,Consent.Text,CancellationToken.None,f,true).GetAwaiter().GetResult();
+            return Provider.Ask(Service.Direct,Fake.DirectMarker,model,"goal",size,null,Consent.Text,CancellationToken.None,f,true).GetAwaiter().GetResult();
         }
         static void RoundChecks() {
             var screen=Display.List()[0];

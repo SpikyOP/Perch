@@ -77,9 +77,11 @@ namespace Perch {
         public static Reply Read(string json,Size screen,bool rounds=false) {
             var j=new JavaScriptSerializer();
             var envelope=j.DeserializeObject(json) as Dictionary<string,object>;
+            if(envelope.ContainsKey("error")) throw new FormatException();
             var choices=(object[])envelope["choices"];
             if(choices.Length!=1) throw new FormatException();
             var choice=(Dictionary<string,object>)choices[0];
+            if(choice.ContainsKey("error")) throw new FormatException();
             if((string)choice["finish_reason"]!="stop") throw new FormatException();
             var message=(Dictionary<string,object>)choice["message"];
             if(message.ContainsKey("refusal") && message["refusal"]!=null) throw new FormatException();
@@ -100,9 +102,9 @@ namespace Perch {
     internal enum Consent { None, Text, TextAndScreen }
 
     internal static class Payload {
-        public const string Mini="gpt-4o-mini", Astra="gpt-6.3-astra";
+        public const string Mini="gpt-4o-mini", Astra="gpt-6.3-astra", RoutedMini="openai/gpt-4o-mini";
         public static string Build(string model,string prompt,Size screen,byte[] png,Consent consent,bool rounds=false) {
-            if(model!=Mini && model!=Astra) throw new InvalidOperationException("Unsupported model.");
+            if(model!=Mini && model!=Astra && model!=RoutedMini) throw new InvalidOperationException("Unsupported model.");
             if(consent!=(png==null?Consent.Text:Consent.TextAndScreen))
                 throw new InvalidOperationException("Approval must match the data being sent.");
             var content=new List<object> {new {type="text",text=prompt}};
@@ -124,6 +126,7 @@ namespace Perch {
             };
             // Astra uses only the shared Chat Completions fields. Enforce the reply schema locally.
             if(model==Mini) request["response_format"]=new {type="json_object"};
+            if(model==RoutedMini) request["provider"]=new {only=new[]{"openai"},allow_fallbacks=false};
             return new JavaScriptSerializer {MaxJsonLength=24000000}.Serialize(request);
         }
     }

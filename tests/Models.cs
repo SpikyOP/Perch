@@ -8,7 +8,8 @@ using Json=System.Collections.Generic.Dictionary<string,object>;
 namespace Perch {
     internal static partial class Tests {
         static Reply Send(Fake fake,string model,Consent scope,byte[] png=null,CancellationToken token=default(CancellationToken)) {
-            return Provider.Ask(null,model,"Line 1\n\"test\"",size,png,scope,token,fake).GetAwaiter().GetResult();
+            fake.Routed=model=="openai/gpt-4o-mini";
+            return Provider.Ask(fake.Routed?Service.Router:Service.Direct,fake.Routed?Fake.RouterMarker:Fake.DirectMarker,model,"Line 1\n\"test\"",size,png,scope,token,fake).GetAwaiter().GetResult();
         }
         static void Shape(string model,byte[] png) {
             bool mini=model=="gpt-4o-mini";
@@ -16,8 +17,14 @@ namespace Perch {
             var r=Send(f,model,png==null?Consent.Text:Consent.TextAndScreen,png);
             string label=model+(png==null?" text":" PNG");
             var body=(Json)new JavaScriptSerializer().DeserializeObject(f.Body);
-            Check(f.Calls==1 && (string)body["model"]==model && body.Count==(mini?3:2) &&
+            Check(f.Calls==1 && (string)body["model"]==model && body.Count==(mini || f.Routed?3:2) &&
                 (!mini || (string)((Json)body["response_format"])["type"]=="json_object"),label+" model and fields");
+            if(f.Routed) {
+                var route=(Json)body["provider"];
+                var only=(object[])route["only"];
+                Check(route.Count==2 && only.Length==1 && (string)only[0]=="openai" && !(bool)route["allow_fallbacks"],
+                    label+" upstream restricted to OpenAI");
+            }
             var messages=(object[])body["messages"];
             var policy=(Json)messages[0];var user=(Json)messages[1];
             var parts=(object[])user["content"];var text=(Json)parts[0];
@@ -33,10 +40,38 @@ namespace Perch {
             }
             Check(r.Answer=="Local test" && r.Steps.Length==2 && r.Steps[1].Kind=="key",label+" parsed plan");
         }
+        static void RoutingChecks() {
+            var blocked=new Fake();
+            foreach(var service in new[]{Service.Direct,Service.Router}) {
+                bool routed=service==Service.Router;
+                string model=routed?Payload.RoutedMini:Payload.Mini;
+                string marker=routed?Fake.RouterMarker:Fake.DirectMarker;
+                string other=routed?Fake.DirectMarker:Fake.RouterMarker;
+                Action<string,string> attempt=(key,id)=>Provider.Ask(service,key,id,"test",size,null,Consent.Text,
+                    CancellationToken.None,blocked).GetAwaiter().GetResult();
+                Reject<InvalidOperationException>(()=>attempt(null,model),service+" missing key");
+                Reject<InvalidOperationException>(()=>attempt(other,model),service+" wrong provider key");
+                Reject<InvalidOperationException>(()=>attempt(marker+"\r\n",model),service+" invalid header text");
+                Reject<InvalidOperationException>(()=>attempt(marker,routed?Payload.Astra:Payload.RoutedMini),service+" mismatched model");
+                var f=new Fake {Routed=routed,Phase="more"};
+                var result=Provider.Ask(service,marker,model,"test",size,null,Consent.Text,CancellationToken.None,f,true).GetAwaiter().GetResult();
+                Check(result.More && f.Calls==1 && f.Body.Contains(model),service+" task routing");
+                var billing=new Fake {Code=HttpStatusCode.PaymentRequired,Raw="sensitive provider detail"};
+                try { Send(billing,model,Consent.Text);throw new Exception("Accepted payment error"); }
+                catch(InvalidOperationException ex) {
+                    Check(ex.Message.Contains("402") && ex.Message.Contains(service.Name) &&
+                        !ex.Message.Contains(billing.Raw) && !ex.Message.Contains(marker),service+" sanitized error");
+                }
+                var mixed=Response("/key enter").Insert(1,"\"error\":{\"message\":\"blocked\"},");
+                Reject<InvalidOperationException>(()=>Send(new Fake {Raw=mixed},model,Consent.Text),service+" reject error with choices");
+                Reject<InvalidOperationException>(()=>Send(new Fake {Code=HttpStatusCode.Redirect},model,Consent.Text),service+" reject redirect");
+            }
+            Check(blocked.Calls==0,"invalid credentials and model pairs never reach transport");
+        }
         static void ModelChecks() {
             byte[] png;
             using(var bitmap=new Bitmap(3,4)) png=Desktop.Encode(bitmap);
-            foreach(string model in new[]{"gpt-4o-mini","gpt-6.3-astra"}) {
+            foreach(string model in new[]{"gpt-4o-mini","gpt-6.3-astra","openai/gpt-4o-mini"}) {
                 Shape(model,null);Shape(model,png);
                 var blocked=new Fake();
                 Reject<InvalidOperationException>(()=>Send(blocked,model,Consent.None),model+" denied text");
@@ -56,6 +91,7 @@ namespace Perch {
                 Reject<InvalidOperationException>(()=>Send(new Fake {Raw=Response("/key tab","length")},model,Consent.Text),model+" incomplete reply");
                 Reject<InvalidOperationException>(()=>Send(new Fake {Commands=new[]{"/key tab","/bad now"}},model,Consent.Text),model+" invalid plan");
             }
+            RoutingChecks();
             var unknown=new Fake();
             Reject<InvalidOperationException>(()=>Send(unknown,"other",Consent.Text),"unknown model rejected");
             Check(unknown.Calls==0,"unknown model stays offline");

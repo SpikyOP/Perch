@@ -13,11 +13,11 @@ Perch runs as a single C# Windows Forms process in your signed-in Windows 11 x64
 | Build and runtime | [build.cmd](build.cmd) compiles the C# sources for x64 with the installed .NET Framework compiler. [Perch.exe.config](src/Perch.exe.config) targets .NET Framework 4.8. The build uses framework assemblies and downloads no packages. |
 | Screen and input | [Desktop.cs](src/Desktop.cs) uses Windows Forms for display selection and overlays, System.Drawing for screen capture and PNG encoding, and Win32 APIs for hotkeys, window checks and mouse or keyboard input. It needs an interactive desktop. |
 | Speech | System.Speech is required to build. Dictation uses the default microphone and an installed Windows desktop recognizer for the current language. [Spoken replies](src/Voice.cs) use an installed voice and the default audio output. Both run locally. |
-| Model requests | [Provider.cs](src/Provider.cs) uses .NET `HttpClient` to call OpenAI directly over HTTPS. Natural-language planning and image questions require internet access, your own API key and access to the selected model. See [model setup and billing](#optional-model-requests). |
+| Model requests | [Provider.cs](src/Provider.cs) uses .NET `HttpClient` to call OpenAI directly or through OpenRouter over HTTPS. Natural-language planning and image questions require internet access, your own API key and access to the selected model. See [model setup and billing](#optional-model-requests). |
 
 ## Build and run
 
-Use .NET Framework 4.8 or later with its Framework64 C# compiler. Local commands require no OpenAI account, installer or administrator privileges. The test suite also needs working Windows speech synthesis.
+Use .NET Framework 4.8 or later with its Framework64 C# compiler. Local commands require no provider account, installer or administrator privileges. The test suite also needs working Windows speech synthesis.
 
 From PowerShell in the repository root, with any running copy closed, run
 
@@ -31,7 +31,7 @@ Use `.\build.cmd` for just the app. PowerShell users who can run scripts can als
 ## How a request works
 
 1. **Draft and route.** [App.cs](src/App.cs) keeps the editable draft and task state in memory. Dictation appends one phrase. When you submit, [Core.cs](src/Core.cs) routes `/screen` to a local preview and other slash commands to the local parser. Invalid slash commands stop there.
-2. **Review what leaves the computer.** For a model request, [Planning.cs](src/Planning.cs) shows the model and prompt. If you selected **Screen once**, Perch hides the panel, captures one display and previews that image. Only after approval does it encode the same snapshot as a PNG and include it in the request. Text-only calls still include display dimensions and the allowed commands.
+2. **Review what leaves the computer.** For a model request, [Planning.cs](src/Planning.cs) shows the provider, destination host, model and prompt. If you selected **Screen once**, Perch hides the panel, captures one display and previews that image. Only after approval does it encode the same snapshot as a PNG and include it in the request. Text-only calls still include display dimensions and the allowed commands.
 3. **Validate the plan locally.** Perch expects a JSON answer and a list of zero to five commands. It checks every proposed command with the same parser used for local input before running any step. The model has no direct desktop access. [Review.cs](src/Review.cs) presents separate decisions for sending data and performing actions.
 4. **Dispatch and check.** An approved annotation draws a temporary overlay. For input, Perch waits three seconds, rechecks the target, display and user activity, then consumes a one-use approval before calling Windows `SendInput`. Windows accepting the input does not establish that the intended change occurred. You check the result.
 
@@ -61,7 +61,7 @@ A model can also propose up to five steps in a single reply. Perch validates all
 
 ## Continue a model task across rounds
 
-Check **Model task · 3 rounds / 5 min** in Ask before submitting a natural-language request. This applies once, with either model. Slash commands always stay local and retain the five-command limit.
+Check **Model task · 3 rounds / 5 min** in Ask before submitting a natural-language request. This applies once, with either provider. Slash commands always stay local and retain the five-command limit.
 
 - The budget is **three model transmissions, five actions per round and five minutes total**, whichever limit applies first. Review and target selection time count. The panel and review dialogs show the current round, remaining time and number of dispatched inputs. Each approved call may be billed.
 - Review the prompt before every call. **Screen once** requests a preview for the first call only. Each later checkpoint starts with image sharing off. Selecting a fresh preview still requires the separate send decision. Nothing is sent just because the model requests another round.
@@ -93,15 +93,26 @@ Use lowercase commands and single spaces between arguments. X and Y are zero-bas
 
 ## Optional model requests
 
-In **Connect → OpenAI model**, choose `gpt-4o-mini` (the startup default) or GPT-6.3 Astra (`gpt-6.3-astra`). The choice lasts for this session. Enter your own OpenAI API key at runtime. Your API project needs access to the chosen model, and **API usage can be billed**, including image input. Check your access and pricing before sending. There is no automatic fallback to another model.
+### Choose a provider in Connect
 
-Return to **Ask** and enter a question. For example, “Which button opens the sidebar? Mark it if you're confident.” For a screen question, select **Screen once**. Check the model name, prompt and scaled preview before sending. Cancel if anything is sensitive. The model selection is locked while a request is active. Text approval cannot send a screenshot. Each new question needs fresh approval, and each proposed action has a separate review.
+Start with **Provider**, then **Model**. The app opens with direct OpenAI and `gpt-4o-mini`. The choices last for this session. Switching providers clears the masked API key and its undo history, then selects the new provider's default model.
 
-**Offline use.** Slash commands, including `/screen` and local plans, bypass both models and require no key or network. Dictation and speech synthesis use installed Windows components. Natural-language model requests require connectivity and a valid key. A failed request cannot trigger a desktop action.
+| Provider | Available model IDs | Key to enter | HTTPS POST destination |
+| --- | --- | --- | --- |
+| OpenAI | `gpt-4o-mini`, `gpt-6.3-astra` | Your OpenAI API key | `https://api.openai.com/v1/chat/completions` |
+| OpenRouter | `openai/gpt-4o-mini` | Your OpenRouter API key | `https://openrouter.ai/api/v1/chat/completions` |
 
-Both options use HTTPS POST to `https://api.openai.com/v1/chat/completions`. Astra sends only `model` and `messages`, with text and an optional inline PNG. The instructions request a JSON answer and plan. Mini retains JSON mode and high-detail images. Perch rejects malformed or incomplete replies. There are no retries, redirects or background requests. The per-call timeout is 60 seconds, subject to the remaining task budget.
+1. For OpenRouter, select **OpenRouter** and check that **Model** reads `openai/gpt-4o-mini`. Enter the key only in the masked OpenRouter field. Perch requires the `sk-or-` prefix on this route and rejects that prefix on the direct route. This local check cannot establish validity or access. Never put a key in a prompt.
+2. Return to **Ask** and enter a question. For example, “Which button opens the sidebar? Mark it if you're confident.” Select **Screen once** only if needed.
+3. Check the provider, host, model, prompt and any scaled screenshot before sending. **OpenRouter → OpenAI** means OpenRouter receives the approved content and routes it to OpenAI. Cancel if the destination or content is unexpected. Provider and model stay locked during a task. Each transmission and each action need separate approval.
 
-**Live compatibility is unverified.** The Astra ID and capabilities were supplied with the [model page reference](https://developers.openai.com/api/docs/models/gpt-6.3-astra). Development and testing stayed offline. Neither the page nor live model availability, access, request acceptance or responses were independently verified. The fake exercises the client contract only.
+**Billing and access.** Use an account with access to the selected model and sufficient credits or quota at the chosen provider. Text and images may incur charges on every approved round. Check your provider's account settings and current pricing before sending. See the [OpenRouter model page](https://openrouter.ai/openai/gpt-4o-mini) and [data collection policies](https://openrouter.ai/docs/guides/privacy/data-collection).
+
+**Routing and limits.** Perch uses [Chat Completions](https://learn.openrouter.ai/courses/first-request/make-a-request) with optional [inline PNG input](https://openrouter.ai/blog/tutorials/send-image-to-llm/). For OpenRouter, Perch requests [OpenAI as the only upstream provider](https://openrouter.ai/docs/guides/routing/provider-selection) and disables fallback. A missing route or incompatible account policy can cause failure. Perch never retries with another provider, model or key. It rejects malformed or incomplete replies and does not follow redirects. Each call has a 60-second timeout within the remaining task budget.
+
+**Offline use.** Slash commands, including `/screen` and local plans, bypass both providers and require no key or network. Dictation and speech synthesis use installed Windows components. A failed model request cannot trigger a new desktop action.
+
+**Live compatibility is unverified.** OpenRouter's public documentation was reviewed. Both integrations were tested with an in-memory fake only. No live access, billing, upstream availability or response compatibility was verified. The direct Astra ID was supplied with the [model page reference](https://developers.openai.com/api/docs/models/gpt-6.3-astra). Perch does not offer Astra through OpenRouter.
 
 ### Privacy and safety limits
 

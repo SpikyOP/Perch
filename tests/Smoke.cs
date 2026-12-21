@@ -84,11 +84,59 @@ namespace Perch {
             b1.PerformClick();
             await Task.Delay(100);
         }
+        async Task ExerciseRouter(Fake fake) {
+            int start=fake.Calls;
+            fake.Phase=null;fake.Routed=true;fake.Commands=new string[0];
+            Page(connection);
+            providers.SelectedIndex=1;
+            Smoke.Check(providers.Text=="OpenRouter" && models.Items.Count==1 && models.Text==Payload.RoutedMini &&
+                key.TextLength==0 && !key.CanUndo && key.UseSystemPasswordChar,"switch clears masked key and limits models");
+            key.Text=Fake.DirectMarker;
+            Page(ask);
+            Submit("wrong key");
+            await Until(()=>connection.Visible,"mismatched key");
+            Smoke.Check(!busy && fake.Calls==start && review==null,"wrong provider key rejected locally");
+            key.Text=Fake.RouterMarker;
+            Page(ask);
+            screen.Checked=true;
+            Submit("synthetic image");
+            await Until(()=>review!=null && review.Visible,"router preview");
+            var label=review.Controls.OfType<Label>().Single(l=>l.Text.Contains("openrouter.ai"));
+            Smoke.Check(!providers.Enabled && !models.Enabled && label.Text.Contains("OpenRouter") && label.Text.Contains("OpenAI") &&
+                label.Text.Contains(Payload.RoutedMini) && review.Controls.OfType<PictureBox>().Any() &&
+                TextRenderer.MeasureText(label.Text,label.Font,new Size(label.Width,1000),TextFormatFlags.WordBreak).Height<=label.Height,
+                "router host, upstream and model fit the locked image preview");
+            await Choose("Cancel");
+            Smoke.Check(fake.Calls==start && !screen.Checked,"router image declined");
+            screen.Checked=true;
+            Submit("synthetic image");
+            await Choose("Send text and screenshot once");
+            await Until(()=>!busy,"router answer");
+            Smoke.Check(fake.Calls==start+1 && fake.Body.Contains(Payload.RoutedMini) && fake.Body.Contains("image_url") &&
+                output.Text=="Local test","approved image uses OpenRouter");
+            fake.Commands=new[]{"/mark 20 20"};
+            Submit("synthetic action");
+            await Choose("Send text once");
+            await Choose("Cancel");
+            Smoke.Check(fake.Calls==start+2 && !fake.Body.Contains("image_url") && marker==null && state.Text=="Declined",
+                "router text approval never implies screen or action consent");
+            Submit("/mark 25 25");
+            await Choose("Cancel");
+            Smoke.Check(fake.Calls==start+2,"local slash command bypasses OpenRouter");
+            Page(connection);
+            providers.SelectedIndex=0;
+            Smoke.Check(key.TextLength==0 && !key.CanUndo && models.Items.Count==2 && models.Text==Payload.Mini,
+                "switch back clears router key and restores direct choices");
+        }
         internal async Task Exercise(Fake fake) {
             Smoke.Check(Desktop.Released(),"no blocking keys or buttons at start");
             Smoke.Check(emergency && Visible && !speak.Checked,"visible panel, stop registered, speech off");
             Smoke.Check(models.Text=="gpt-4o-mini" && models.Items.Count==2 && models.DropDownStyle==ComboBoxStyle.DropDownList,"fixed choices and mini default");
+            key.Text=Fake.DirectMarker;
             Submit("synthetic question");
+            await Until(()=>review!=null && review.Visible,"direct preview");
+            Smoke.Check(!providers.Enabled && review.Controls.OfType<Label>().Any(l=>l.Text.Contains("OpenAI (api.openai.com)") &&
+                l.Text.Contains(Payload.Mini)),"direct destination and model locked for review");
             await Choose("Cancel");
             Smoke.Check(fake.Calls==0 && !busy,"deny transmission");
             Submit("synthetic question");
@@ -158,6 +206,7 @@ namespace Perch {
             Smoke.Check(fake.Calls==3,"slash plans bypass provider with Astra selected");
             Smoke.Check(Smoke.Child.MainWindowTitle=="Perch received q" && state.Text.StartsWith("Finished 2"),"Unicode delivery and two reviewed steps");
             await ExerciseRounds(fake);
+            await ExerciseRouter(fake);
         }
     }
 }

@@ -41,15 +41,15 @@ namespace Perch {
             } finally {review=null;}
         }
 
-        async Task<Reply> Plan(string model,string prompt,Display display,bool include,CancellationToken token) {
+        async Task<Reply> Plan(Service service,string model,string prompt,Display display,bool include,CancellationToken token) {
             Guard(token);
             byte[] png=null;
             if(rounds!=null) rounds.MonitorInput();
             using(var b=include?await Screenshot(display,token):null) {
                 Guard(token);
                 Status("Waiting for transmission consent");
-                if(!Confirm("OpenAI   /   "+model+"   •   "+(include?"Text + "+display:"Text only")+
-                    "\nIncludes display dimensions. May incur charges.",prompt,include?"Send text and screenshot once":"Send text once",b)) {
+                string route=service.Name+" ("+service.Endpoint.Host+")"+(service==Service.Router?" → OpenAI":"");
+                if(!Confirm(route+"   /   "+model+"\n"+(include?"Text + "+display:"Text only")+"   •   Includes dimensions. May incur charges.",prompt,include?"Send text and screenshot once":"Send text once",b)) {
                     Status("Cancelled   •   Nothing sent this round");return null;
                 }
                 if(rounds!=null) rounds.MonitorInput();
@@ -59,9 +59,9 @@ namespace Perch {
                 }
             }
             Guard(token);
-            Status(include?"Sending text and screen to OpenAI":"Sending text to OpenAI");
+            Status((include?"Sending text and screen to ":"Sending text to ")+service.Name);
             Consent consent=include?Consent.TextAndScreen:Consent.Text;
-            var reply=await Provider.Ask(key.Text.Trim(),model,prompt,display.Bounds.Size,png,consent,token,local,rounds!=null);
+            var reply=await Provider.Ask(service,key.Text.Trim(),model,prompt,display.Bounds.Size,png,consent,token,local,rounds!=null);
             Guard(token);
             if(rounds!=null) {
                 rounds.AllowReview();
@@ -85,6 +85,7 @@ namespace Perch {
                 Guard(token);Status("Local preview closed");return;
             }
             bool include=request.Route==Route.Screen;
+            var service=(Service)providers.SelectedItem;
             string model=(string)models.SelectedItem;
             string observation=null;
             do {
@@ -94,9 +95,11 @@ namespace Perch {
                     steps=request.Steps;
                     output.Text="Local plan\r\n"+Summary(steps);
                 } else {
-                    if(local==null && String.IsNullOrWhiteSpace(key.Text)) {Page(connection);Status("Add a session key for model requests");return;}
+                    if(!service.Accepts(model) || !service.MatchesKey(key.Text.Trim())) {
+                        Page(connection);Status("Check the "+service.Name+" key and model");return;
+                    }
                     if(rounds!=null) prompt=rounds.Next(observation);
-                    var reply=await Plan(model,prompt,display,include,token);
+                    var reply=await Plan(service,model,prompt,display,include,token);
                     if(reply==null) return;
                     steps=reply.Steps;
                     if(steps.Length==0) {Status(reply.Blocked?"Uncertain   •   Task cancelled":"Answer received   •   Outcome not verified");return;}
