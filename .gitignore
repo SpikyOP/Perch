@@ -1,0 +1,10 @@
+/build/
+.vs/
+*.user
+*.suo
+*.pfx
+*.pem
+.env
+.env.*
+*.log
+Thumbs.db

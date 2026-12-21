@@ -1,0 +1,99 @@
+# Perch
+
+A small, always-on-top Windows 11 assistant for typed requests, local dictation and speech output, screen questions and reviewed desktop plans. This is an independent implementation inspired by the visible experience described for GPT Skydive. Proprietary behavior and parity are unverified.
+
+**Emergency stop — Ctrl + Alt + F9.** Move the mouse or press a key during the three-second input countdown to cancel. Stop cannot recall a request already transmitted or undo input Windows has accepted.
+
+## Build and run
+
+Use an interactive Windows 11 x64 desktop with .NET Framework 4.8 or later, its Framework64 C# compiler, Windows Forms and System.Speech. Dictation also needs a working default microphone and a matching installed Windows desktop speech recognizer. No NuGet packages, installer, administrator privileges or account are needed for local commands.
+
+From PowerShell in the repository root, with any running copy closed, run
+
+```powershell
+.\build.cmd test
+.\build\Perch.exe
+```
+
+Use `.\build.cmd` for just the app. PowerShell users who can run scripts can also use `.\build.ps1 -Test`. Both paths use the same compiler command, write into `build\` and perform no downloads. Keep `Perch.exe.config` beside the executable. If the compiler or System.Speech assembly is missing, the build fails. Windows PowerShell may block scripts on some machines. Use the batch command without changing policy.
+
+## First session
+
+1. In **Ask**, enter `/mark 500 300`. Click **Review request** or press **Ctrl + Enter**. Approve the five-second crosshair. Choose a display in the dropdown above the request. It defaults to the primary display. Coordinates are local to that display.
+2. Try `/screen`. Perch hides briefly, captures the selected display locally and shows a scaled preview. Hover over the image for approximate pixel coordinates. Close the preview to discard it.
+3. To try typing, open an empty disposable document. Enter `/type Hello from Perch` and select the target. Focus the intended field during the four-second selection countdown. Check the proposed input and window title before approving. Keep your hands off the controls during the next three seconds. Perch returns to the foreground afterward.
+4. Choose **Dictate** for one utterance. Check or edit the transcript in the draft before submitting. **Stop** cancels listening. Speech input by itself never submits a request.
+5. **Activity** shows the last 200 status events grouped by task number, newest first. Clear it at any time. The draft and latest result stay in Ask. Closing the app ends the session.
+
+**Ctrl + Alt + F10** brings the panel forward. If it is hidden in the middle of capture, target selection or execution, summoning cancels that task. **Pause** suspends new work and cancels active work, retaining the draft. Resume and explicitly resubmit to retry. During modal review use Cancel or Esc. **Stop** clears pending approvals and allows a fresh request. If Windows denies registration of the stop shortcut, mouse and keyboard dispatch are disabled. Check the initial Activity event for shortcut conflicts.
+
+## Reviewed plans and speech
+
+Enter one to five local commands, one per line. For example, try this annotation sequence on a display at least 501 × 301 pixels.
+
+```text
+/box 100 100 500 300
+/arrow 120 250 350 150
+/mark 350 150
+```
+
+A model can also propose up to five steps in a single reply. Perch validates all steps before showing the plan. **Start reviews** opens individual reviews. Every annotation and input needs its own approval. Check the results before approving each next step. A refusal, error, pause, stop or interruption during an input countdown abandons the remaining steps. Completed effects remain. Resubmitting runs a fresh plan from the beginning, so remove already completed commands first. There is no automatic feedback capture. By default a model task ends after one reply.
+
+## Continue a model task across rounds
+
+Check **Model task · 3 rounds / 5 min** in Ask before submitting a natural-language request. This applies once, with either model. Slash commands always stay local and retain the five-command limit.
+
+- The budget is **three model transmissions, five actions per round and five minutes total**, whichever limit applies first. Review and target selection time count. The panel and review dialogs show the current round, remaining time and number of dispatched inputs. Each approved call may be billed.
+- Review the prompt before every call. **Screen once** requests a preview for the first call only. Each later checkpoint starts with image sharing off. Selecting a fresh preview still requires the separate send decision. Nothing is sent just because the model requests another round.
+- Review the plan and every action separately. Before another step follows a dispatched input, check the actual result. A submitted input is **unverified**. Perch cannot tell whether an application performed the intended operation. Cancel if unsure. Verify any recipients, contents and effects before authorizing a click, paste, Enter or other submission.
+- If the model requests another round, inspect the result and describe what happened in the checkpoint (up to 500 characters). **Review next request** prepares a new prompt. It includes the original request, an ordered activity summary and your observations. Prior type actions omit the typed payload from the summary. Text already present in the goal, observations or an approved screenshot can still be shared. Check the full scrollable prompt before sending.
+- **Cancel** or Esc ends the task in a dialog. **Pause** discards pending work and blocks new submissions until Resume. Resume never replays a step or resends a request. Start a new request with only unfinished work. **Stop** or **Ctrl + Alt + F9** cancels pending work. Already transmitted data and dispatched inputs cannot be recalled.
+- A final answer or plan, explicit uncertainty, unsupported or malformed response, repeated command, changed target, display change, interrupted input countdown or error ends the task. In task mode, new input during capture, provider waiting, pointer lookup or annotation also cancels. User interaction is expected during reviews and the four-second keyboard target picker. Keep the mouse still after approving.
+
+The first input pins a single visible, titled top-level window for the rest of the task. Changes in its handle, process, title or rectangle can end a task, even for legitimate changes such as an editor marking a document modified. Repeated parsed commands are rejected, including intentional repeats like pressing Tab twice. Perch cannot detect every equivalent action or change within a window. It does not independently validate a model's interpretation or your observation.
+
+Choose **Speak replies locally** to read model answers aloud with an installed Windows voice. It defaults off. People nearby may hear sensitive content. Uncheck it, pause, stop or start a new request to silence playback. No voice data goes to a provider. Dictation and playback require working local Windows speech components.
+
+The dropdown refreshes on opening. Choose one display per task. Screenshots, annotations, countdowns and pointer positions use that display. Keyboard input follows the separately reviewed target window, even on another display. If the selected display or desktop bounds change, refresh the list and start again.
+
+## Local command reference
+
+| Input | Effect after review |
+| --- | --- |
+| `/screen` | Local preview only, immediately on request |
+| `/mark X Y` | Temporary click-through crosshair |
+| `/box X Y X2 Y2` | Outline a rectangle between opposite corners for five seconds |
+| `/arrow X Y X2 Y2` | Point from the first pixel to the second for five seconds |
+| `/move X Y` | Move the pointer |
+| `/click X Y` | Move and left-click once |
+| `/type text` | Send up to 160 single-line BMP characters as Unicode input |
+| `/key name` | Send a single allowed key or chord |
+
+Use lowercase commands and single spaces between arguments. X and Y are zero-based selected-display pixels from the upper left. Supported keys are `enter`, `tab`, `escape`, `space`, `backspace`, `left`, `right`, `up`, `down`, `home`, `end`, `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+z`, `ctrl+f` and `ctrl+s`. Local slash commands ignore screen sharing. Unknown slash commands fail locally.
+
+## Optional model requests
+
+In **Connect → OpenAI model**, choose `gpt-4o-mini` (the startup default) or GPT-6.3 Astra (`gpt-6.3-astra`). The choice lasts for this session. Enter your own OpenAI API key at runtime. Your API project needs access to the chosen model, and **API usage can be billed**, including image input. Check your access and pricing before sending. There is no automatic fallback to another model.
+
+Return to **Ask** and enter a question. For example, “Which button opens the sidebar? Mark it if you're confident.” For a screen question, select **Screen once**. Check the model name, prompt and scaled preview before sending. Cancel if anything is sensitive. The model selection is locked while a request is active. Text approval cannot send a screenshot. Each new question needs fresh approval, and each proposed action has a separate review.
+
+**Offline use.** Slash commands, including `/screen` and local plans, bypass both models and require no key or network. Dictation and speech synthesis use installed Windows components. Natural-language model requests require connectivity and a valid key. A failed request cannot trigger a desktop action.
+
+Both options use HTTPS POST to `https://api.openai.com/v1/chat/completions`. Astra sends only `model` and `messages`, with text and an optional inline PNG. The instructions request a JSON answer and plan. Mini retains JSON mode and high-detail images. Perch rejects malformed or incomplete replies. There are no retries, redirects or background requests. The per-call timeout is 60 seconds, subject to the remaining task budget.
+
+**Live compatibility is unverified.** The Astra ID and capabilities were supplied with the [model page reference](https://developers.openai.com/api/docs/models/gpt-6.3-astra). Development and testing stayed offline. Neither the page nor live model availability, access, request acceptance or responses were independently verified. The fake exercises the client contract only.
+
+### Privacy and safety limits
+
+- Each approved model call includes the current draft, instructions with display dimensions and allowed commands, and optionally the single previewed image. The key is sent in the authorization header. Only opted-in model tasks add the reviewed within-task context described above. No separate activity log, target title or raw audio is attached. Speech uses System.Speech locally. There is no audio upload implementation.
+- Perch does not save keys, images, transcripts or activity to disk. **Forget key** clears the field and undo history. It cannot revoke a key, erase managed memory immediately or recall an in-flight request. Windows, clipboard history, diagnostics and provider retention are outside the app's control.
+- The full selected display may reveal other windows or notifications. There is no redaction. The preview is scaled. An encoded PNG above 15 MB is rejected locally. Protected surfaces can appear black.
+- Review every action, including suggestions influenced by malicious on-screen text. A click or Enter can submit a form. Typing can execute commands in some contexts. Paste uses the current clipboard without inspecting it. Avoid terminals, privileged windows, password fields and sensitive workflows.
+- Windows input checks use the top-level window handle, process ID and title, display size, held keys and buttons (excluding latched media transport controls) and last input timestamp. They cannot guarantee the same child field, unchanged content or correct model coordinates. A target can change between checking and dispatch. A single SendInput batch can be partially blocked and cannot be interrupted once submitted. No outcome is inferred from successful dispatch.
+- Run as a normal user. Focus restrictions, elevated targets, virtual desktops, games, remote sessions, mixed DPI, speech languages and global shortcut conflicts can affect behavior. Verify pointer positions with a marker before clicking, especially on mixed-scale displays.
+
+## Scope and verification
+
+A task uses a single selected display for coordinates and capture. There is no stitched desktop capture, unattended agent loop, continuous listening, streaming, persistent history, screen recording, freehand drawing, drag or scroll. The panel has fixed pixel sizing. No startup registration, tray service, installer or signed release is included.
+
+See [architecture](ARCHITECTURE.md) and [verification](TESTING.md) for implementation boundaries and the unrun manual checks. Source and tests are intended for local use and review. No license has been selected.
