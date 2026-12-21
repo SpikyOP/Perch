@@ -16,7 +16,7 @@ namespace Perch {
         Service(string name,string url) {Name=name;Endpoint=new Uri(url);}
         public override string ToString() {return Name;}
         public string[] Models {
-            get {return this==Direct?new[]{Payload.Mini,Payload.Astra}:new[]{Payload.RoutedMini};}
+            get {return this==Direct?new[]{Payload.Mini,Payload.Astra}:new[]{Payload.RoutedMini,Payload.RoutedAstra};}
         }
         public bool Accepts(string model) {return Array.IndexOf(Models,model)>=0;}
         public bool MatchesKey(string key) {

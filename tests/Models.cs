@@ -8,7 +8,7 @@ using Json=System.Collections.Generic.Dictionary<string,object>;
 namespace Perch {
     internal static partial class Tests {
         static Reply Send(Fake fake,string model,Consent scope,byte[] png=null,CancellationToken token=default(CancellationToken)) {
-            fake.Routed=model=="openai/gpt-4o-mini";
+            fake.Routed=model.StartsWith("openai/",StringComparison.Ordinal);
             return Provider.Ask(fake.Routed?Service.Router:Service.Direct,fake.Routed?Fake.RouterMarker:Fake.DirectMarker,model,"Line 1\n\"test\"",size,png,scope,token,fake).GetAwaiter().GetResult();
         }
         static void Shape(string model,byte[] png) {
@@ -53,6 +53,7 @@ namespace Perch {
                 Reject<InvalidOperationException>(()=>attempt(other,model),service+" wrong provider key");
                 Reject<InvalidOperationException>(()=>attempt(marker+"\r\n",model),service+" invalid header text");
                 Reject<InvalidOperationException>(()=>attempt(marker,routed?Payload.Astra:Payload.RoutedMini),service+" mismatched model");
+                if(!routed) Reject<InvalidOperationException>(()=>attempt(marker,Payload.RoutedAstra),"direct endpoint rejects routed Astra");
                 var f=new Fake {Routed=routed,Phase="more"};
                 var result=Provider.Ask(service,marker,model,"test",size,null,Consent.Text,CancellationToken.None,f,true).GetAwaiter().GetResult();
                 Check(result.More && f.Calls==1 && f.Body.Contains(model),service+" task routing");
@@ -66,12 +67,17 @@ namespace Perch {
                 Reject<InvalidOperationException>(()=>Send(new Fake {Raw=mixed},model,Consent.Text),service+" reject error with choices");
                 Reject<InvalidOperationException>(()=>Send(new Fake {Code=HttpStatusCode.Redirect},model,Consent.Text),service+" reject redirect");
             }
+            var astra=new Fake {Routed=true,Phase="more"};
+            var answer=Provider.Ask(Service.Router,Fake.RouterMarker,Payload.RoutedAstra,"goal",size,null,Consent.Text,
+                CancellationToken.None,astra,true).GetAwaiter().GetResult();
+            Check(answer.More && astra.Calls==1 && astra.Body.Contains("openai/gpt-6.3-astra") &&
+                astra.Body.Contains("phase"),"OpenRouter Astra task routing");
             Check(blocked.Calls==0,"invalid credentials and model pairs never reach transport");
         }
         static void ModelChecks() {
             byte[] png;
             using(var bitmap=new Bitmap(3,4)) png=Desktop.Encode(bitmap);
-            foreach(string model in new[]{"gpt-4o-mini","gpt-6.3-astra","openai/gpt-4o-mini"}) {
+            foreach(string model in new[]{"gpt-4o-mini","gpt-6.3-astra","openai/gpt-4o-mini","openai/gpt-6.3-astra"}) {
                 Shape(model,null);Shape(model,png);
                 var blocked=new Fake();
                 Reject<InvalidOperationException>(()=>Send(blocked,model,Consent.None),model+" denied text");

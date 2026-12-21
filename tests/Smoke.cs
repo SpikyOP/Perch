@@ -89,7 +89,7 @@ namespace Perch {
             fake.Phase=null;fake.Routed=true;fake.Commands=new string[0];
             Page(connection);
             providers.SelectedIndex=1;
-            Smoke.Check(providers.Text=="OpenRouter" && models.Items.Count==1 && models.Text==Payload.RoutedMini &&
+            Smoke.Check(providers.Text=="OpenRouter" && models.Items.Count==2 && models.Text==Payload.RoutedMini &&
                 key.TextLength==0 && !key.CanUndo && key.UseSystemPasswordChar,"switch clears masked key and limits models");
             key.Text=Fake.DirectMarker;
             Page(ask);
@@ -123,6 +123,26 @@ namespace Perch {
             Submit("/mark 25 25");
             await Choose("Cancel");
             Smoke.Check(fake.Calls==start+2,"local slash command bypasses OpenRouter");
+            Page(connection);
+            models.SelectedIndex=1;
+            Smoke.Check(models.Text=="openai/gpt-6.3-astra" && key.Text==Fake.RouterMarker,"select Astra within OpenRouter");
+            Page(ask);
+            screen.Checked=true;
+            Submit("synthetic routed Astra image");
+            await Until(()=>review!=null && review.Visible,"routed Astra review");
+            var heading=review.Controls.OfType<Label>().Single(l=>l.Text.Contains("openrouter.ai"));
+            Smoke.Check(!providers.Enabled && !models.Enabled && heading.Text.Contains("openai/gpt-6.3-astra") &&
+                heading.Text.Contains("→ OpenAI") && review.Controls.OfType<PictureBox>().Any() &&
+                TextRenderer.MeasureText(heading.Text,heading.Font,new Size(heading.Width,1000),TextFormatFlags.WordBreak).Height<=heading.Height,
+                "locked OpenRouter Astra image preview fits");
+            await Choose("Cancel");
+            Smoke.Check(fake.Calls==start+2 && !screen.Checked,"declined Astra image stays local");
+            Submit("synthetic routed Astra action");
+            await Choose("Send text once");
+            await Choose("Cancel");
+            Smoke.Check(fake.Calls==start+3 && fake.Body.Contains("openai/gpt-6.3-astra") &&
+                !fake.Body.Contains("image_url") && marker==null && state.Text=="Declined",
+                "OpenRouter Astra text approval excludes image and action");
             Page(connection);
             providers.SelectedIndex=0;
             Smoke.Check(key.TextLength==0 && !key.CanUndo && models.Items.Count==2 && models.Text==Payload.Mini,

@@ -100,19 +100,19 @@ Start with **Provider**, then **Model**. The app opens with direct OpenAI and `g
 | Provider | Available model IDs | Key to enter | HTTPS POST destination |
 | --- | --- | --- | --- |
 | OpenAI | `gpt-4o-mini`, `gpt-6.3-astra` | Your OpenAI API key | `https://api.openai.com/v1/chat/completions` |
-| OpenRouter | `openai/gpt-4o-mini` | Your OpenRouter API key | `https://openrouter.ai/api/v1/chat/completions` |
+| OpenRouter | `openai/gpt-4o-mini`, `openai/gpt-6.3-astra` | Your OpenRouter API key | `https://openrouter.ai/api/v1/chat/completions` |
 
-1. For OpenRouter, select **OpenRouter** and check that **Model** reads `openai/gpt-4o-mini`. Enter the key only in the masked OpenRouter field. Perch requires the `sk-or-` prefix on this route and rejects that prefix on the direct route. This local check cannot establish validity or access. Never put a key in a prompt.
+1. For GPT-6.3 Astra through OpenRouter, choose **Provider → OpenRouter**, then **Model → `openai/gpt-6.3-astra`**. Mini remains the default when switching to OpenRouter. Enter the key only in the masked OpenRouter field. Perch requires the `sk-or-` prefix on this route and rejects that prefix on the direct route. This local check cannot establish validity or access. Never put a key in a prompt.
 2. Return to **Ask** and enter a question. For example, “Which button opens the sidebar? Mark it if you're confident.” Select **Screen once** only if needed.
 3. Check the provider, host, model, prompt and any scaled screenshot before sending. **OpenRouter → OpenAI** means OpenRouter receives the approved content and routes it to OpenAI. Cancel if the destination or content is unexpected. Provider and model stay locked during a task. Each transmission and each action need separate approval.
 
-**Billing and access.** Use an account with access to the selected model and sufficient credits or quota at the chosen provider. Text and images may incur charges on every approved round. Check your provider's account settings and current pricing before sending. See the [OpenRouter model page](https://openrouter.ai/openai/gpt-4o-mini) and [data collection policies](https://openrouter.ai/docs/guides/privacy/data-collection).
+**Billing and access.** Use an account with access to the selected model and sufficient credits or quota at the chosen provider. Text and images may incur charges on every approved round. Check your provider's account settings and current pricing before sending. See OpenRouter’s [Mini pricing](https://openrouter.ai/openai/gpt-4o-mini), [Astra pricing](https://openrouter.ai/openai/gpt-6.3-astra) and [data collection policies](https://openrouter.ai/docs/guides/privacy/data-collection).
 
 **Routing and limits.** Perch uses [Chat Completions](https://learn.openrouter.ai/courses/first-request/make-a-request) with optional [inline PNG input](https://openrouter.ai/blog/tutorials/send-image-to-llm/). For OpenRouter, Perch requests [OpenAI as the only upstream provider](https://openrouter.ai/docs/guides/routing/provider-selection) and disables fallback. A missing route or incompatible account policy can cause failure. Perch never retries with another provider, model or key. It rejects malformed or incomplete replies and does not follow redirects. Each call has a 60-second timeout within the remaining task budget.
 
 **Offline use.** Slash commands, including `/screen` and local plans, bypass both providers and require no key or network. Dictation and speech synthesis use installed Windows components. A failed model request cannot trigger a new desktop action.
 
-**Live compatibility is unverified.** OpenRouter's public documentation was reviewed. Both integrations were tested with an in-memory fake only. No live access, billing, upstream availability or response compatibility was verified. The direct Astra ID was supplied with the [model page reference](https://developers.openai.com/api/docs/models/gpt-6.3-astra). Perch does not offer Astra through OpenRouter.
+**Availability and verification.** OpenRouter [lists GPT-6.3 Astra](https://openrouter.ai/openai/gpt-6.3-astra?view=api). Its [endpoint catalog](https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints) lists OpenAI as an upstream and supports text and image input. Perch uses the provider-specific model ID for each route, including [direct OpenAI Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra). We tested both integrations with an in-memory fake only. Live account access, routing, billing, request acceptance and reply compatibility remain unverified.
 
 ### Privacy and safety limits
 
