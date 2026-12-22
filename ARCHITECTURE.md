@@ -1,52 +1,46 @@
-# Architecture
+# How Perch works
 
-Perch is a single Windows Forms process targeting x64 .NET Framework 4.8. The entry point runs an STA message loop and requests system DPI awareness for this process. The UI thread owns the task state. Work is initiated by a button, a shortcut or a submitted draft.
+[Start here](README.md) · [Operating guide](PYTHON.md) · [Tests](TESTING.md)
 
-| File | Responsibility |
+## Process and trust boundaries
+
+```text
+Keyboard / microphone  ->  HUD and controller  ->  OpenRouter
+                                  |                voice or planner
+                                  v                      |
+                          task loop  <-------------------+
+                                  |
+                        local guard + MCP dispatcher
+                         /            |            \
+                  accessibility    overlays    OS input / process
+```
+
+[perch.py](perch.py) creates the controller, connects the interruption listeners and runs asyncio on a background thread. The GUI thread owns [Qt](overlay_ui/qt.py) or the [Windows Tk fallback](overlay_ui/native.py). A [queue](overlay_ui/bridge.py) carries status, pointer updates and review requests. The normal app uses an in-process dispatcher. It needs no local web server, database or separate MCP daemon.
+
+## From a request to a decision
+
+| Path | Connection and decision |
 | --- | --- |
-| [App.cs](src/App.cs) | Forms, session state, speech callbacks, task cancellation, global hotkeys and orchestration |
-| [Planning.cs](src/Planning.cs) | Shared local and remote execution loop, consent, checkpoints and task watchdog |
-| [Rounds.cs](src/Rounds.cs) | Single-task budget, progress, target pin, dispatch record, replay detection and follow-up context |
-| [Core.cs](src/Core.cs) | Request routing, bounded command grammar, model payload and response parsing, one-use approval gate |
-| [Review.cs](src/Review.cs) | Common controls, read-only review text and optional image preview |
-| [Provider.cs](src/Provider.cs) | Fixed provider destinations, model allowlists, transient bearer authorization, time and size limits, error handling |
-| [Desktop.cs](src/Desktop.cs) | Capture, PNG encoding, Win32 target and input checks, event construction, SendInput and nonactivating overlay windows |
-| [Voice.cs](src/Voice.cs) | Opt-in asynchronous speech using a plain-text prompt and local Windows synthesizer |
-| [Tests.cs](tests/Tests.cs) | Standalone console test entry point compiled with the same application sources |
+| [Live audio](agent_orchestrator/realtime_voice_client.py) | The provider acknowledges setup before the audio device opens. Mono 24 kHz PCM16 travels over `wss://openrouter.ai/api/alpha/realtime`. Speech events can interrupt playback and pending work. |
+| [Routine spoken actions](agent_orchestrator/realtime_steps.py) | A separate text context on the existing socket receives the goal, bounded history and fresh accessible data. Each decision returns one permitted tool or an answer. Perch correlates replies to pending steps and rejects late results. There is no automatic paid fallback after a direct Live error. |
+| [Typed or complex tasks](agent_orchestrator/model_router.py) | HTTPS POST to `https://openrouter.ai/api/v1/chat/completions` with latency sorting. DeepSeek handles routine text. Complexity heuristics, approved vision or repeated lack of progress in the HTTP loop can select Astra. Complex spoken tasks can use HTTPS during Live. |
 
-## Request lifecycle
+The HTTP planner sends the [static system message](prompts/master_mcp_prompt.py) first, tool definitions, the goal, up to three recent history entries and the current observation. Old frames are discarded. The serialized request cap is 200,000 bytes. The output budgets are 512 tokens for routine plans, 1,024 for simple vision and 1,536 for complex work or recovery. Astra requests low or high effort accordingly. Prompt text about pricing and performance is aspirational. No cache, cost or latency is guaranteed.
 
-1. Dictation optionally appends one phrase to the editable draft. The speech recognizer is disposed after completion or cancellation.
-2. Request.Read resolves a local preview, local plan, text request or image request. Slash-prefixed input cannot fall through to model submission. A valid request consumes the screen checkbox.
-3. Local preview and image requests hide the panel before copying the selected display’s pixels. Local preview ends here. For provider requests, the UI locks both selectors and a modal dialog presents the provider, host, upstream for OpenRouter, model ID, text and any captured bitmap. Approval applies to that snapshot. The same bitmap is encoded on a worker thread. Payload.Build rejects unsupported IDs and requires the consent scope to match the presence or absence of an image.
-4. Provider.Ask builds one Chat Completions request. All routes receive messages and a model ID. Only direct gpt-4o-mini requests JSON mode and high image detail. Direct Astra and both OpenRouter models rely on the prompt for JSON output. Responses must finish normally and contain an answer string and a commands array with zero to five strings. Request.Plan applies Step.Parse to every command before any action. The optional voice reads only the plain answer. An empty array ends the task. Multi-step plans require a summary review, then the UI awaits each step in order with a fresh gate ticket and the shared cancellation token. A failed or declined step ends the loop. There is no generated code interpreter, shell launcher or automatic follow-up.
-5. Crosshairs, arrows and boxes need confirmation and expire after five seconds. Mouse actions resolve the root window underneath the point with the panel hidden. Keyboard actions give the user four seconds to focus a destination. The window identity is displayed with the action for a new approval.
-6. The three-second grace period polls GetLastInputInfo every 100 ms. Desktop.Dispatch checks the target and display, checks for held keys and rechecks the input timestamp. Gate.Consume invalidates the approval before the single SendInput call. The app reports delivery or failure, leaving outcome verification to the user.
+The HTTP client can negotiate HTTP/2 with h2. It assembles streamed tool arguments and requires a complete finish and `[DONE]` before acting on a stream. Ordinary JSON also goes through validation. A connection failure can be retried once before transmission. A partial response never authorizes an action.
 
-## Optional bounded task loop
+## Desktop execution
 
-The one-shot selector is consumed by Run. Only a model route can allocate Rounds. A task keeps the original prompt, chosen provider and model and display snapshot. Each round goes through Plan and the same transmission and action reviews. The UI discards session state when the task exits. The current draft and non-sensitive activity events remain in memory.
+1. **Observe.** [Perception](mcp_desktop_server/perception.py) inspects native accessibility data and window identity. The active tree is bounded to 120 entries. Reviewed crops target unlabelled areas and return changed JPEGs up to 768 × 432. Global coordinates stay in desktop pixels.
+2. **Decide.** The [task loop](agent_orchestrator/autonomous_loop.py) allows up to 12 turns and 24 inputs within roughly two minutes. HTTP decisions can contain up to four calls. Some Windows dictation and new-chat requests have local shortcuts after voice interpretation.
+3. **Validate.** The [dispatcher](mcp_desktop_server/server.py) checks tool names, arguments, job state and target. The [guard](safety_guard.py) applies action review, hands-free restrictions and cancellation. Guide blocks control. A model's own confirmation does not grant permission.
+4. **Dispatch.** [Actuation](mcp_desktop_server/actuation.py) handles focus, registered Windows launches, mouse movement, click, drag, scroll, single-line typing, key chords and reviewed process execution. A launch invalidates bundled actions targeting the prior window.
+5. **Observe again.** Perch compares observations and rejects repeated input. Two consecutive stalls stop direct Live work or trigger deeper HTTP planning. Changed labels may reflect an animation. Input dispatch alone cannot establish that the requested result occurred.
 
-For task mode only, the JSON object requires a third field, `phase`. The values are `last` (final plan or answer), `more` (nonempty plan followed by a user checkpoint) and `blocked` (no commands). No endpoint or new transport fields are required. Reply.Read rejects conflicting phase and command combinations, refusals, unexpected tool calls, multiple choices or incomplete completions. Request.Plan validates all commands before Rounds.Accept checks for duplicates across the task. Pointer identifiers use parsed coordinates. Key and typing identifiers use the exact command kind and argument. This comparison cannot establish semantic equivalence.
+## External clients
 
-Only a fully processed nonempty plan with phase more and budget remaining may reach a checkpoint. The user supplies an observation. The next prompt includes the original goal, preceding dispatch and annotation summary and observations. Raw previous replies and prior image bytes are not reused. Images are requested independently. Every outbound prompt and image is shown for a new decision. No chained request is sent by the model or a timer.
+[Transport](mcp_desktop_server/transport.py) exposes the same tools through newline-delimited stdio or legacy SSE. It implements initialization, listing, calls, cancellation and ping. External calls require local review. This is a minimal interactive server. No remote deployment or multi-user authentication is provided. See [connection instructions](PYTHON.md#local-mcp).
 
-A Stopwatch, a shared cancellation deadline and a 100 ms UI timer bound three rounds to five minutes including reviews. The UI timer also operates inside modal dialogs. WM_DISPLAYCHANGE aborts the active task. The first input pins the HWND, PID, title and window rectangle. Visible, non-minimized status and identity are rechecked while waiting. The grace period checks the candidate window at each tick in task mode. Last-input timestamps guard the passive capture, encoding, request, pointer lookup and marker intervals. Reviews and keyboard selection deliberately accept user input. These are sampled checks, with race windows between observations. A blocked UI thread can delay feedback. Already accepted input or requests cannot be reversed.
+## Failure boundaries
 
-Only a successful full SendInput batch increments the dispatch count. A failed or partial batch stops execution and may still have effects. A user acknowledgment allows a next review and does not constitute automated outcome verification.
-
-## Display geometry and transport
-
-Display.List snapshots device names, bounds and virtual desktop bounds. A selected display supplies local coordinates to parsing and drawing. Capture uses its global origin. WindowFromPoint uses local coordinates translated by that origin. Absolute mouse input uses pixel centers relative to the virtual desktop origin, scaled to 0–65535 with MOUSEEVENTF_VIRTUALDESK. This covers negative origins without allowing coordinates in gaps between displays. The layout is checked before capture, before each step and at dispatch. System DPI awareness does not guarantee uniform behavior at mixed scales.
-
-Service binds each provider to a fixed HTTPS URI and allowed model IDs. The UI clears the password field and undo history on provider changes. Before HTTP dispatch, Provider.Ask checks the model pairing and key format, then adds a bearer header to one request. OpenRouter keys must begin with `sk-or-`. The direct client rejects that prefix. This is a format guard, not remote authentication. The OpenRouter selector defaults to `openai/gpt-4o-mini` and also allows `openai/gpt-6.3-astra`. Both use the same OpenRouter endpoint and approval flow. The OpenRouter payload adds `provider.only = ["openai"]` and `allow_fallbacks = false` inside the provider object. The client rejects error envelopes even if they include choices. HTTP failures show the provider and status code without the server response body.
-
-Provider.Ask uses an injected HttpMessageHandler for offline tests. The fake checks the URI and synthetic bearer header in memory without network transport. The production entry point supplies no handler and requires a runtime key. Smoke builds substitute a synthetic bitmap for display capture, redirect synthesis into memory and add a second dispatch restriction to the test window and two allowed input forms.
-
-## Cancellation and trust boundaries
-
-Stop invalidates the current gate revision, cancels the task token, dismisses review, cancels local playback, releases speech and removes the marker. Pause follows the same path and disables submission until resumed. Callbacks from obsolete speech sessions check the revision. An HTTP cancellation only stops local waiting and requests transport cancellation. Approval does not carry over to a new request.
-
-The operating system and local session are trusted. The model, captured screen text and target title are untrusted. Approval dialogs display plain text. The gate is an in-process guard against stale or repeated actions, not an isolation boundary against other local programs. Target checks cannot detect all changes within an application. The program does not sandbox the effects of synthesized input.
-
-To extend the command set, add validation, review semantics, event generation and negative tests together. Keep all input delivery behind the one-use gate. Adding another provider requires updating the consent dialog, endpoint handling and privacy documentation.
+Cancellation cannot undo delivered input, reverse a transmission or reliably terminate a spawned child. Focus checks and OS input are separate operations. Shared browser handles, unstable titles, overlays, mixed DPI and custom controls can make targeting ambiguous. Elevated windows and secure desktops can block automation. Use a disposable workspace and supervise tasks.
