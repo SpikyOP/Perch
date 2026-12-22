@@ -4,7 +4,7 @@ A Python desktop assistant for spoken and typed requests. Perch reads accessible
 
 **[Download Perch v0.2.0 for Python](https://github.com/SpikyOP/Perch/releases/tag/v0.2.0)** · [Setup and troubleshooting](PYTHON.md) · [Architecture](ARCHITECTURE.md) · [Testing](TESTING.md)
 
-This release contains Python source. You need Python 3.10+ and dependencies. The previous Windows portable executable runs the retired edition. Extract this version into a fresh folder. No migration or background service is required.
+Perch is distributed as Python source. Use Python 3.10+ and the dependencies in [requirements.txt](requirements.txt). Extract the ZIP into a fresh folder and launch `perch.py`. The Windows executable has been retired and its download removed. No migration or background service is required.
 
 ## Start on Windows
 
