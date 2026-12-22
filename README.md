@@ -6,6 +6,28 @@ A Python desktop assistant for spoken and typed requests. Perch reads accessible
 
 Perch is distributed as Python source. Use Python 3.10+ and the dependencies in [requirements.txt](requirements.txt). Extract the ZIP into a fresh folder and launch `perch.py`. The Windows executable has been retired and its download removed. No migration or background service is required.
 
+## Platform compatibility
+
+**Windows 11 is partially tested. macOS and Linux X11 are experimental and untested.** The table describes the code included in v0.2.0. Only the Windows Tk panel has passed desktop UI checks for this release. End-to-end Live voice control remains unverified on every platform.
+
+| Feature | Windows 11 | macOS | Linux X11 |
+| --- | --- | --- | --- |
+| Typed AI requests and Live voice | OpenRouter | OpenRouter | OpenRouter |
+| Mouse, keyboard and hotkeys | pynput or Win32 fallback | pynput | pynput |
+| Accessible controls and window focus | UI Automation and Win32 | Apple Accessibility, app-level focus | AT-SPI and X11 |
+| Reviewed screen regions | JPEG crops | JPEG crops with Screen Recording permission | JPEG crops on X11 |
+| Floating panel and overlays | Qt or tested Tk fallback | Qt | Qt |
+| Launch installed apps by name (`open_app`) | Windows Start menu registrations | Unsupported | Unsupported |
+| Activate supported buttons without moving the mouse | Windows UI Automation | Unsupported | Unsupported |
+
+### Desktop requirements
+
+Use an interactive desktop, Python 3.10+ and the dependencies in `requirements.txt`. AI requests need network access, an OpenRouter key, model access and available credit. Live also needs working audio input and output.
+
+- **Windows 11** — Allow desktop microphone access for Live. Elevated apps and secure desktops can block input. Launch by name requires a unique registered app. Portable apps may be missing.
+- **macOS** — Grant Accessibility and Input Monitoring to the host that launches Perch. Allow Microphone for Live and Screen Recording for approved crops. Multiple windows of the same app can be ambiguous.
+- **Linux** — Use a native X11 session with desktop accessibility enabled. **Wayland is unsupported.** Install PortAudio, GObject introspection and your distribution's AT-SPI Python bindings (often `python3-pyatspi`). Make sure the chosen interpreter can import `pyatspi`.
+
 ## Start on Windows
 
 1. Download `Perch-0.2.0-python.zip` and its `.sha256` file from the release while signed into GitHub with repository access.
@@ -27,11 +49,21 @@ python -m venv .venv
 .\.venv\Scripts\python.exe perch.py
 ```
 
-Use the last command for subsequent launches. Enter your key only in the masked prompt. The mic starts off. You need [OpenRouter](https://openrouter.ai/) access and available credit. Usage can be billed. For a keyless check use ` .\.venv\Scripts\python.exe perch.py --help`.
+Use the last command for subsequent launches. For a keyless check use `.\.venv\Scripts\python.exe perch.py --help`.
+
+## Start on macOS or Linux X11
+
+Extract the Python ZIP and open a terminal in the folder containing `perch.py`. On macOS you may need PortAudio for voice. On Linux, if AT-SPI is installed for the system Python, use `python3 -m venv --system-site-packages .venv` in place of the first command.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python perch.py
+```
 
 ## First session
 
-Close sensitive windows and use a disposable document. **Alt+Shift+Space** summons the panel. Set **Guide** before starting if you only want advice and highlights. Guide still shares context.
+Enter your [OpenRouter](https://openrouter.ai/) key in the masked prompt. The mic starts off. Usage can be billed. Close sensitive windows and use a disposable document. **Alt+Shift+Space** summons the panel. Set **Guide** before starting if you only want advice and highlights. Guide still shares context.
 
 | Mode | What to do | What can happen |
 | --- | --- | --- |
