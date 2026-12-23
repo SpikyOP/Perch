@@ -1,10 +1,8 @@
 # Perch copyright and terms
 
-Copyright © 2026 SpikyOP. All rights reserved.
+Copyright © 2026 SpikyOP
 
-SpikyOP reserves all rights in the original Perch code, documentation and other project materials. Publishing this repository for public inspection does not grant an open-source license.
-
-Except as permitted by applicable law or [GitHub’s Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service), obtain written permission from SpikyOP before copying, modifying, distributing, sublicensing or using these materials, including in commercial products. Contact [SpikyOP on GitHub](https://github.com/SpikyOP) about permissions.
+Perch source code and documentation are licensed under the [Apache License, Version 2.0](LICENSE). The license governs use, modification and redistribution. The safety guidance below adds no licensing restrictions.
 
 Third-party libraries, services, names and trademarks belong to their respective owners and remain subject to their own terms. Perch is an independent project. No affiliation with or endorsement by OpenAI, OpenRouter, Microsoft or any model provider is implied.
 

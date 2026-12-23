@@ -2,11 +2,11 @@
 
 A Python desktop assistant for spoken and typed requests. Perch reads accessible controls, shows where it intends to act and can operate apps through local Model Context Protocol (MCP) tools. One OpenRouter key supplies voice and planning. Windows 11 is the primary development platform.
 
-**[Download Perch v0.2.0 for Python](https://github.com/SpikyOP/Perch/releases/tag/v0.2.0)** · [Setup and troubleshooting](PYTHON.md) · [Architecture](ARCHITECTURE.md) · [Testing](TESTING.md)
+**[Download Perch v0.3.0 for Python](https://github.com/SpikyOP/Perch/releases/tag/v0.3.0)** · [Setup and troubleshooting](PYTHON.md) · [Architecture](ARCHITECTURE.md) · [Testing](TESTING.md)
 
 Perch is distributed as Python source. Use Python 3.10+ and the dependencies in [requirements.txt](requirements.txt). Extract the ZIP into a fresh folder and launch `perch.py`. The Windows executable has been retired and its download removed. No migration or background service is required.
 
-**Current development build** — [Download main as a ZIP](https://github.com/SpikyOP/Perch/archive/refs/heads/main.zip) for Windows Human Mode and local Search OCR. These changes are newer than v0.2.0. The release checksum applies only to the matching release ZIP.
+**New in v0.3.0** — Windows Human Mode, local Search OCR, visible pointer feedback and stronger checks before desktop input. [Download main](https://github.com/SpikyOP/Perch/archive/refs/heads/main.zip) for development. The release checksum applies only to the matching release ZIP.
 
 ## Before you run Perch
 
@@ -14,7 +14,11 @@ Perch is distributed as Python source. Use Python 3.10+ and the dependencies in 
 
 Run and Live can send requests, window titles and control labels to OpenRouter and its providers. Live also streams microphone audio. Reviewed image requests can include other visible content. Provider charges may apply even if a task fails. Use only devices and data you have permission to control and share.
 
-Copyright © 2026 SpikyOP. All rights reserved. Perch is an independent, experimental project provided without warranty. This public repository does not grant an open-source license. See [copyright, permissions and disclaimer](COPYRIGHT.md).
+Copyright © 2026 SpikyOP. Perch is an independent, experimental project distributed under the [Apache License 2.0](LICENSE) without warranty. See the [copyright and disclaimer](COPYRIGHT.md).
+
+## Help test Perch
+
+Try a [manual check](TESTING.md#optional-manual-acceptance-checks) with a disposable document. We particularly welcome Windows Search results across languages and display scales. [Report a reproducible problem](https://github.com/SpikyOP/Perch/issues/new?template=desktop-test.md), [contribute a fix](CONTRIBUTING.md) or [report a vulnerability privately](SECURITY.md).
 
 ## Platform compatibility
 
@@ -40,15 +44,15 @@ Use an interactive desktop, Python 3.10+ and the dependencies in `requirements.t
 
 ## Start on Windows
 
-1. For v0.2.0, download `Perch-0.2.0-python.zip` and its `.sha256` file from the release. For main, extract the development ZIP, open PowerShell in the folder containing `perch.py` and skip to step 3.
+1. Download `Perch-0.3.0-python.zip` and its `.sha256` file from the release. For main, extract the development ZIP, open PowerShell in the folder containing `perch.py` and skip to step 3.
 2. Open PowerShell in the download folder. The following checks the ZIP against the companion checksum and stops on a mismatch.
 
 ```powershell
-$zip = 'Perch-0.2.0-python.zip'
+$zip = 'Perch-0.3.0-python.zip'
 $expected = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 Expand-Archive $zip -DestinationPath .
-Set-Location Perch-0.2.0
+Set-Location Perch-0.3.0
 ```
 
 3. From the extracted folder or a Git checkout, prepare the environment once. Installation requires network access.
