@@ -35,6 +35,7 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
 """
         ui = Native(Mock(live=False))
         ui.control.budget_seconds.return_value = 0
+        ui.control.live_seconds.return_value = 0
         ui.root.update()
         guard = Guard(Mock(),Mock(),Mock())
         job = guard.begin()
@@ -88,6 +89,7 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
         from mcp_desktop_server.perception import still_foreground,window_owner
         ui = Native(Mock(live=False))
         ui.control.budget_seconds.return_value = 0
+        ui.control.live_seconds.return_value = 0
         try:
             ui.root.update()
             panel = gui.GetParent(ui.root.winfo_id())
@@ -131,10 +133,75 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
         finally:
             ui.close()
 
+    @unittest.skipUnless(os.getenv("PERCH_HUMAN_CHECK")=="1","opt-in physical input")
+    def test_human_switch_and_type(self):
+        import threading,time,tkinter as tk
+        import win32gui as gui
+        from mcp_desktop_server.human import Human,ready
+        from mcp_desktop_server.actuation import perform
+        from mcp_desktop_server.perception import still_foreground,window_owner
+        from mcp_desktop_server.server import Desktop
+        from overlay_ui.native import Native
+        from safety_guard import Guard,Interrupted
+        control = Mock(live=False)
+        control.budget_seconds.return_value = control.live_seconds.return_value = 0
+        ui = Native(control)
+        guard = Guard(Mock(),Mock(),Mock())
+        control.stop = guard.abort
+        guard.listen()
+        desktop = control.desktop = Desktop(ui,guard)
+        target = tk.Toplevel(ui.root)
+        target.title("Disposable Perch input")
+        target.attributes("-topmost",True)
+        target.geometry("360x190+740+240")
+        field = tk.Entry(target)
+        field.pack()
+        ui.root.update()
+        hwnd = gui.GetParent(target.winfo_id())
+        field.focus_force()
+        ui.root.update()
+        ui.root.focus_force()
+        ui.root.update()
+        node = dict(window=str(hwnd),pid=window_owner(hwnd),app="Test")
+        job = guard.begin(10)
+        errors = []
+        def worker():
+            try:
+                if gui.GetForegroundWindow()==hwnd:
+                    raise Interrupted("Target already focused before switch test")
+                shell = Human(desktop,job)
+                shell.focus(node)
+                job.wait(.3)
+                def verify():
+                    ready(job)
+                    if not still_foreground(node) or target.focus_get()!=field:
+                        raise Interrupted("Disposable field lost focus")
+                perform(shell.driver,job,"keyboard_type",dict(text="Hello, world!"),"balanced",verify)
+            except Exception as exc:
+                errors.append((type(exc).__name__,job.stop_reason,str(exc)))
+        try:
+            thread = threading.Thread(target=worker,daemon=True)
+            thread.start()
+            def tick():
+                ui.drain()
+                if not thread.is_alive() or time.monotonic()>job.deadline:
+                    ui.root.quit()
+                else:
+                    ui.root.after(12,tick)
+            ui.root.after(12,tick)
+            ui.root.mainloop()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors,[])
+            self.assertEqual(field.get(),"Hello, world!")
+        finally:
+            guard.abort()
+            ui.close()
+
     def test_hud(self):
         from overlay_ui.native import Native
         control = Mock(live=False)
         control.budget_seconds.return_value = 0
+        control.live_seconds.return_value = 0
         ui = Native(control)
         try:
             ui.root.update()
@@ -185,7 +252,27 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
                 self.assertIn(f"{seconds} s left" if seconds else "Wait complete",ui.budget.cget("text"))
                 for button in (ui.mic,ui.run_button):
                     self.assertEqual(button.cget("state"),"disabled" if seconds else "normal")
+            for seconds in (17,1,0):
+                control.live_seconds.return_value = seconds
+                ui.status("Live rejected","Text mode")
+                ui.drain()
+                ui.mic_off()
+                ui.root.update()
+                if seconds:
+                    self.assertIn(f"Live only · {seconds} s left",ui.budget.cget("text"))
+                    self.assertTrue(ui.budget.winfo_ismapped())
+                self.assertEqual(ui.mic.cget("state"),"disabled" if seconds else "normal")
+                self.assertEqual(ui.run_button.cget("state"),"normal")
             control.submit.assert_not_called()
+            self.assertIn("Run / Enter",ui.notice.cget("text"))
+            control.submit.return_value = True
+            ui.entry.insert(0,"Open Calculator")
+            ui.send()
+            control.submit.assert_called_once_with("Open Calculator",review=False)
+            ui.review_text.set(True)
+            ui.entry.insert(0,"Open Editor")
+            ui.send()
+            control.submit.assert_called_with("Open Editor",review=True)
             control.toggle.assert_not_called()
             ui.draw([dict(x=110,y=120,width=200,height=80)],(220,155),"Demo","guide")
             ui.root.update()
@@ -197,8 +284,31 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
             ui.drain()
             ui.root.update()
             h = ui.cursor_handle
+            clearing = threading.Thread(target=ui.clear_target,args=(job,))
+            clearing.start()
+            while clearing.is_alive():
+                ui.drain()
+                ui.root.update()
+                clearing.join(.01)
+            self.assertFalse(ui.glass.winfo_ismapped())
+            self.assertTrue(gui.IsWindowVisible(h))
             self.assertEqual(gui.GetWindowLong(h,-20)&0x08000020,0x08000020)
             self.assertEqual(gui.GetWindowRect(h)[:2],(190,140))
+            worker = threading.Thread(target=ui.glide,args=(job,(510,160),"Aim","balanced"))
+            worker.start()
+            positions = set()
+            while worker.is_alive():
+                ui.drain()
+                ui.root.update()
+                positions.add(gui.GetWindowRect(h)[0])
+                time.sleep(.012)
+            worker.join()
+            ui.drain()
+            self.assertGreater(len([x for x in positions if 190<x<490]),3)
+            self.assertEqual(gui.GetWindowRect(h)[:2],(490,140))
+            ui.aim(job,dict(x=10,y=10,width=200,height=200),"Planning")
+            ui.drain()
+            self.assertEqual(gui.GetWindowRect(h)[:2],(490,140))
             ui.pointer(job,(300,230),"Drag")
             ui.drain()
             ui.root.update()
@@ -209,9 +319,16 @@ $w.Add_ContentRendered({ [Console]::WriteLine((New-Object Windows.Interop.Window
             ui.drain()
             self.assertIsNone(ui.cursor_window)
             self.assertFalse(ui.guide_mode())
+            self.assertTrue(ui.human.get())
+            ui.human_toggle.invoke()
+            control.human_mode.assert_called_with(False)
+            ui.human_toggle.invoke()
+            control.human_mode.assert_called_with(True)
+            ui.review_text.set(False)
+            control.submit.reset_mock()
             ui.entry.insert(0,"Offline")
             ui.send()
-            control.submit.assert_called_once_with("Offline")
+            control.submit.assert_called_once_with("Offline",review=False)
             control.toggle.assert_not_called()
         finally:
             ui.close()

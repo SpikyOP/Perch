@@ -97,6 +97,8 @@ def still_foreground(node,point=None):
             hit = gui.WindowFromPoint(tuple(point))
             if not hit or (hit!=hwnd and not gui.IsChild(hwnd,hit)):
                 return False
+            if gui.GetForegroundWindow()!=hwnd or window_owner(hwnd)!=node["pid"]:
+                return False
         return True
     except (gui.error,OSError,ValueError):
         return False
@@ -136,7 +138,62 @@ def focus_registered(job):
         return False
 
 
-def hosted_controls(hwnd,activation=None):
+# SearchHost can embed WebView controls below non-control containers.
+# Collect only actionable rows and their own labels, never adjacent suggestions.
+SEARCH_TREE = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]HANDLE_VALUE)
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$all = [System.Windows.Automation.Condition]::TrueCondition
+$rows = New-Object System.Collections.ArrayList
+$elements = $root.FindAll($scope,$all)
+if ($elements.Count -gt 1800) { exit 2 }
+foreach ($el in $elements) {
+    $info = $el.Current
+    if ($info.IsPassword -or $info.IsOffscreen -or !$info.IsEnabled) { continue }
+    $role = $info.ControlType.ProgrammaticName.Split('.')[-1]
+    if ($role -notin 'ListItem','Button','DataItem','Custom','Group') { continue }
+    if ($role -in 'Custom','Group') {
+        $pattern = $null
+        if (!$el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { continue }
+    }
+    $rect = $info.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { continue }
+    $label = [string]$info.Name
+    if ($label.Length -gt 240) { continue }
+    $parts = New-Object System.Collections.ArrayList
+    $nested = $false
+    foreach ($sub in $el.FindAll($scope,$all)) {
+        $c = $sub.Current
+        if ($c.IsOffscreen) { continue }
+        $kind = $c.ControlType.ProgrammaticName.Split('.')[-1]
+        if ($c.IsPassword -or $kind -in 'ListItem','Button','DataItem','Hyperlink','Edit') {
+            $nested = $true
+            break
+        }
+        if ($kind -eq 'Text' -and $c.Name) { [void]$parts.Add([string]$c.Name) }
+    }
+    if ($nested) { continue }
+    [void]$rows.Add(@($role,$label,$rect.X,$rect.Y,$rect.Width,$rect.Height,$parts))
+}
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+[Console]::WriteLine((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
+"""
+
+
+def decode_search(rows,hwnd):
+    results = []
+    for role,label,x,y,w,h,parts in rows:
+        row = compact(role+"Control",label,(x,y,w,h),hwnd)
+        if row:
+            row["name"] = " ".join(label.split())
+            row["parts"] = [" ".join(p.split()) for p in parts]
+            results.append(row)
+    return results
+
+
+def hosted_controls(hwnd,activation=None,*,search=False):
     """Read the Windows UI Automation tree with the inbox .NET bindings."""
     import subprocess
     import json
@@ -188,6 +245,8 @@ if (ACTIVATE_BUTTON) {
     $invoke.Invoke()
 }
 """
+    if search:
+        script = SEARCH_TREE
     exe = os.path.join(win32api.GetSystemDirectory(),"WindowsPowerShell","v1.0","powershell.exe")
     env = {k:v for k,v in os.environ.items() if k.upper() in
            {"SYSTEMROOT","WINDIR","TEMP","TMP","SYSTEMDRIVE","PROGRAMFILES","USERPROFILE","LOCALAPPDATA","APPDATA"}}
@@ -196,13 +255,17 @@ if (ACTIVATE_BUTTON) {
     options = dict(env=env,creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     def decode(data):
         rows = json.loads(data.decode("utf-8-sig"))
+        if search:
+            return decode_search(rows,hwnd)
         return [compact(role+"Control",label,rect,hwnd) for role,label,*rect in rows]
     if activation:
         return invoke_button(args,options,decode,*activation)
     try:
-        result = subprocess.run(args,**options,timeout=4,stdin=subprocess.DEVNULL,check=True)
+        result = subprocess.run(args,**options,timeout=6 if search else 4,stdin=subprocess.DEVNULL,check=True)
         return decode(result.stdout)
     except (subprocess.SubprocessError,OSError,ValueError,TypeError,OverflowError):
+        if search:
+            raise RuntimeError("Search accessibility read failed") from None
         return []
 
 
@@ -517,7 +580,7 @@ def editor_matches(pinned, expected):
         return False
 
 
-def focus_id():
+def focus_id(*,allow_empty=False):
     """Read focus handles only. A browser may reuse one handle across fields."""
     if sys.platform=="win32":
         import win32gui
@@ -529,13 +592,17 @@ def focus_id():
                 (name,w.HWND) for name in ("active","focus","capture","menu","move","caret")]+[("rect",w.RECT)]
         info = Info()
         info.size = ctypes.sizeof(info)
-        if not ctypes.windll.user32.GetGUIThreadInfo(0,ctypes.byref(info)) or not info.focus or not info.active:
+        if not ctypes.windll.user32.GetGUIThreadInfo(0,ctypes.byref(info)) or not info.active:
             raise RuntimeError("No focused window")
         if win32process.GetWindowThreadProcessId(info.active)[1]==os.getpid():
             raise RuntimeError("Select an external target")
         top = win32gui.GetForegroundWindow()
         if not top or (info.active!=top and not win32gui.IsChild(top,info.active)):
             raise RuntimeError("Active window changed")
+        if not info.focus:
+            if allow_empty and top==info.active and not (info.flags or info.capture or info.menu or info.move):
+                return str(top),None
+            raise RuntimeError("No focused control")
         if info.focus!=top and not win32gui.IsChild(top,info.focus):
             raise RuntimeError("Focus outside active window")
         return str(top),info.focus

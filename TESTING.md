@@ -8,7 +8,7 @@ From the extracted release folder or checkout, use the Python interpreter contai
 
 ```text
 python -B perch.py --help
-python -B -m unittest discover -s tests -p test_python_perch.py -v
+python -B -m unittest discover -s tests -v
 ```
 
 [The offline suite](tests/test_python_perch.py) uses fake provider responses, synthetic observations and simulated input. It needs no model key, hardware capture or paid calls. It covers routing, budget holds, stream parsing, stale responses, cancellation, validation, keyboard and mouse release, target changes, approval boundaries and MCP framing. A simulated Live sequence exercises calculator buttons without sending real desktop input.
@@ -30,6 +30,8 @@ cmd /c "set PERCH_HUD_CHECK=1&& python -B -m unittest discover -s tests -p test_
 - No real account, microphone session, model billing, cross-platform behavior or complete voice-to-desktop workflow was verified for this release. A simulated result is insufficient to establish compatibility with OpenRouter's alpha service.
 
 ## Optional manual acceptance checks
+
+For the local Windows Human Mode build, the optional `test_human_switch_and_type` check requires both `PERCH_HUD_CHECK=1` and `PERCH_HUMAN_CHECK=1`. It moves the real system pointer, clicks a disposable window title bar and types “Hello, world!” only while its field has focus. Use a separate test desktop. The normal offline suite simulates shell results, application identity, focus loss, physical button routing and cancellation without touching the desktop.
 
 Use a disposable desktop with no private windows. Model checks transmit data and may incur charges. Only start Live when everyone within microphone range consents.
 

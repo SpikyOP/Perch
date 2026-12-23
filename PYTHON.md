@@ -46,7 +46,8 @@ Optional planner overrides go in the process environment or a local ignored `.en
 ## Using the panel
 
 - **Alt+Shift+Space** brings up the panel. Pick deliberate, balanced or fast pointer movement. Use **Guide** before starting for advice and overlays without desktop input.
-- **Run** or Enter opens the typed sharing review. Starting a typed request stops Live. Check the request and focus the destination within three seconds of approval. Perch can share window titles and accessible labels across multiple turns. Review image crops and sensitive steps separately. Confirmations apply once.
+- **Run** or Enter stops Live and authorizes sharing the typed request, window titles and accessible labels with OpenRouter and routed providers for up to 12 turns. Focus the destination within three seconds. Routine tasks such as launching a named registered app run without confirmation unless Guide is on. Sensitive or unclear steps and image requests stop without a prompt.
+- **Review text** is optional and off at launch. Select it before Run for a sharing dialog and separate review of app launches, sensitive steps and image crops. Confirmations apply once. This checkbox does not change Live or external MCP reviews.
 - **Start Live** authorizes continuous mic sharing and desktop context for the session. Use headphones and wait for **Listening**, which appears after the first audio buffer is sent. With Guide off, supported navigation, labelled clicks, installed-app launches, common shortcuts and literal dictation may proceed automatically. Perch cannot authenticate a speaker. Anyone nearby can issue instructions.
 - **Mute** ends Live. A session lasts up to two minutes and can end after 30 idle seconds outside active work. Speech can interrupt a reply or task after the provider detects it. A late event can delay interruption.
 - **Stop** or **Ctrl+Shift+Esc** cancels pending work. Windows may also open Task Manager. Rapid pointer movement interrupts outside target selection and modal review. Hold the pointer still after approving. Always inspect the result before trying again.
@@ -54,6 +55,22 @@ Optional planner overrides go in the process environment or a local ignored `.en
 Hands-free tasks stop if review is required, including for shell execution and image sharing. Submit a separate reviewed text request if appropriate. Treat app content as untrusted. Check recipients, file paths, settings, amounts and form submissions yourself. Risk detection is heuristic.
 
 ### Windows targeting
+
+**Human Mode** starts enabled on Windows. Choose the mode before Run or Start Live. It stays fixed for that task or voice session. Guide still prevents control. Keep your hands off the shared pointer during work unless you want to interrupt.
+
+1. Perch resolves a unique local app registration. It clicks the visible taskbar Search button or uses Win+S. It checks the Windows Search host and keyboard focus while typing the registered display name. Windows may retain queries or send them online according to your settings.
+2. Perch looks for a unique enabled result matching the full registered name and an app category. It recognizes several English layouts including Best match, Desktop app and a separate category child. It reads again after a short delay if results are missing and rechecks the control and hit point before clicking. An ambiguous match stops the launch.
+3. Perch checks nested labels within the same Search result and excludes web suggestions and unrelated rows. If accessibility yields no match, Perch reads the upper-left part of the foreground Search panel in memory with Windows OCR. It requires the English Best match heading, exact installed name and app category, then checks again after moving the pointer. Missing OCR support, unexpected layouts or unstable results stop the launch. Close Search before starting another attempt. Windows builds and non-English layouts can expose unsupported labels.
+4. Perch checks foreground ownership after launch. Switching windows uses a visible title bar or a uniquely matching taskbar button. Obscured, grouped and minimized windows may be unreachable. Perch stops if it loses the target. It never retries a dispatched launch using the direct path.
+5. Mouse actions follow the system pointer. Shortcuts and single-line typing use keyboard events. Human Mode blocks shell execution. It does not guarantee every Windows task is supported. Search and navigation are local OS operations within a bounded tool call.
+6. The text planner can plan ahead but is asked for one action at a time. The routine output ceiling is 1,024 tokens and may increase the budget reserved. Truncated output is discarded without replay. After input, Perch checks a fresh target observation for a changed title, text or status matching the reported result. Exact numeric answers can match changed English readouts such as Display is 6,000. Unconfirmed outcomes stay unverified. Specific editor and new-chat checks still run separately.
+7. Reviewed vision uses the deep model for an approved crop of an unlabelled area in the foreground app. The planner must request it. Windows checks nine points before and after capture, which can miss small overlays. Keep private windows away. The pointer can hide during review or capture. Windows Search uses local accessibility matching and local OCR. No Search images are sent.
+
+Uncheck **Human Mode** before starting to use direct registration launch, programmatic focus and supported accessibility activation. This option remains available for compatibility.
+
+The visual cursor starts at the system pointer, glides between accessible buttons at the selected speed and holds its position during planning. For physical actions it joins the shared mouse and follows its movement. Interrupting a task clears the overlay. The cursor indicates intent and dispatch. Check the app itself for the result.
+
+The Human Mode pointer summary counts completed movement paths, observed coordinate changes along those paths and mouse clicks dispatched by the input driver. It includes launcher movements. These counts cannot tell you whether an animation looked smooth or whether the destination accepted a click.
 
 Try “Open Notepad and type hello world” only with a disposable blank document. The voice model may change punctuation or wording. The simple launch-and-dictate path checks blank native Edit or RichEdit controls and can compare the result locally. Nonempty targets stop this path. Custom editors may require planning or review.
 
@@ -78,7 +95,8 @@ A reviewed `shell_exec` launches an argument vector directly under your account.
 
 | Symptom | What to check |
 | --- | --- |
-| Live rejected with 402 | Check available credit, temporary holds, workspace policy and key limits. A positive account balance alone does not establish that a session can start. Text uses separate HTTPS requests. |
+| Live rejected with 402 | Check available credit, temporary holds, workspace policy and key limits. The rejection alone does not identify the cause. The microphone has not opened. |
+| Live only countdown | If a Live handshake returns 402 or 429 with a single positive numeric Retry-After interval (up to six digits), Perch pauses new Live connections for that many seconds. Without a usable interval there is no countdown. Text remains separately available unless a planner hold applies. Nothing restarts automatically. |
 | Planner budget countdown | A recognized temporary hold with a numeric retry interval stops Live and blocks requests until the timer expires. No task is replayed. Inspect previous actions first. Restarting clears only the local timer. |
 | 401, 403, 404 or 429 | Check the key, account or model access, configured route and rate limits respectively. Access to one model does not prove access to the others. |
 | No Listening indicator | Check the default input and output devices, permissions and network. The connection timeout is 15 seconds. After device startup the first buffer has eight seconds, later mic or upload stalls have two seconds. |

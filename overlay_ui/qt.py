@@ -181,6 +181,13 @@ class HUD(QWidget,Bridge):
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet("color:#a6c8d3;font-size:12px")
         layout.addWidget(self.notice)
+        self.review_text = QCheckBox("Review text")
+        layout.addWidget(self.review_text)
+        self.human = QCheckBox("Human Mode")
+        self.human.setChecked(sys.platform=="win32")
+        self.human.setVisible(sys.platform=="win32")
+        self.human.toggled.connect(control.human_mode)
+        layout.addWidget(self.human)
         self.budget = QLabel()
         self.budget.setStyleSheet("color:#ffda80")
         self.budget.hide()
@@ -224,18 +231,17 @@ class HUD(QWidget,Bridge):
     def mic_off(self):
         self.mic.setText("Start Live")
         self.notice.show()
-        self.mic.setEnabled(not self.last_seconds)
+        self.mic.setEnabled(not (self.last_seconds or self.live_wait))
 
     def show_budget(self,seconds):
-        self.budget.setText(f"Budget reserved · {seconds} s left · no automatic retry" if seconds else
-                            "Wait complete · start a new request when ready")
+        self.budget.setText(self.wait_message())
         self.budget.show()
         self.run_button.setEnabled(not seconds)
-        self.mic.setEnabled(not seconds or self.control.live)
+        self.mic.setEnabled(not (seconds or self.live_wait) or self.control.live)
         self.adjustSize()
 
     def send(self):
-        if self.control.submit(self.input.text()):
+        if self.control.submit(self.input.text(),review=self.review_text.isChecked()):
             self.input.clear()
 
     def summon(self):
@@ -266,12 +272,13 @@ class HUD(QWidget,Bridge):
             self.pointer_window.clear.start(380)
 
     def display(self,text,model):
-        if not self.last_seconds:
+        if not (self.last_seconds or self.live_wait):
             self.budget.hide()
         self.guide.setEnabled(not self.control.live)
+        self.human.setEnabled(not self.control.live)
         self.message.setText(text)
         self.mic.setText("Mute" if self.control.live else "Start Live")
-        self.notice.setVisible(not self.control.live)
+        self.mic.setEnabled(self.control.live or not (self.last_seconds or self.live_wait))
         if model:
             self.model.setText(("HANDS-FREE  /  " if self.control.live and self.control.hands_free else "")+model)
         self.adjustSize()

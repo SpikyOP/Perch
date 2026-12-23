@@ -44,16 +44,22 @@ class Native(Bridge):
                               insertbackground="white",relief="flat")
         self.entry.grid(row=3,column=0,columnspan=5,padx=10,pady=10,ipady=9,sticky="ew")
         self.entry.bind("<Return>",lambda e:self.send())
+        self.review_text = tk.BooleanVar(value=False)
+        self.human = tk.BooleanVar(value=True)
+        self.human_toggle = tk.Checkbutton(r,text="Human Mode",variable=self.human,bg="#101721",fg="white",
+                   selectcolor="#263347",command=lambda:control.human_mode(self.human.get()))
+        self.human_toggle.grid(row=7,column=2,columnspan=3,sticky="w")
+        tk.Checkbutton(r,text="Review text",variable=self.review_text,bg="#101721",fg="white",
+                       selectcolor="#263347").grid(row=7,column=0,columnspan=2,sticky="w",padx=10)
         self.glass = None
         self.cursor_window = self.cursor_timer = self.cursor_style = None
         self.review = None
 
     def show_budget(self,seconds):
-        self.budget.config(text=f"Budget reserved · {seconds} s left · no automatic retry" if seconds else
-                           "Wait complete · start a new request when ready")
+        self.budget.config(text=self.wait_message())
         self.budget.grid()
         self.run_button.config(state="disabled" if seconds else "normal")
-        self.mic.config(state="disabled" if seconds and not self.control.live else "normal")
+        self.mic.config(state="disabled" if (seconds or self.live_wait) and not self.control.live else "normal")
 
     def move_pointer(self,point,label):
         import win32api as api
@@ -121,11 +127,11 @@ class Native(Bridge):
             self.glass.withdraw()
 
     def mic_off(self):
-        self.mic.config(text="Start Live",state="disabled" if self.last_seconds else "normal")
+        self.mic.config(text="Start Live",state="disabled" if self.last_seconds or self.live_wait else "normal")
         self.notice.grid()
 
     def send(self):
-        if self.control.submit(self.entry.get()):
+        if self.control.submit(self.entry.get(),review=self.review_text.get()):
             self.entry.delete(0,tk.END)
 
     def guide_mode(self):
@@ -150,18 +156,16 @@ class Native(Bridge):
         self.root.destroy()
 
     def display(self,text,model):
-        if not self.last_seconds:
+        if not (self.last_seconds or self.live_wait):
             self.budget.grid_remove()
         self.guide_toggle.config(state="disabled" if self.control.live else "normal")
+        self.human_toggle.config(state="disabled" if self.control.live else "normal")
         if model:
             mode = "HANDS-FREE" if self.control.live and self.control.hands_free else "PERCH"
             self.badge.config(text=mode+"   /   "+model)
         self.message.config(text=text)
-        self.mic.config(text="Mute" if self.control.live else "Start Live")
-        if self.control.live:
-            self.notice.grid_remove()
-        else:
-            self.notice.grid()
+        self.mic.config(text="Mute" if self.control.live else "Start Live",
+                        state="normal" if self.control.live or not (self.last_seconds or self.live_wait) else "disabled")
         self.reposition()
 
     def draw(self,elements,cursor_pos,status_text,mode):

@@ -35,7 +35,7 @@ class Job:
     def ask(self, message):
         self.check()
         if self.hands_free and not getattr(self,"external",False):
-            self.stop_reason = "Stopped · this step needs reviewed mode. No approval requested"
+            self.stop_reason = "Stopped · select Review text before Run for this step"
             self.cancel.set()
             raise Interrupted()
         self.confirming = True
@@ -201,7 +201,7 @@ def math_input(job,window):
 
 
 def live_routine(job, name, args, node, window):
-    """Only session-authorized voice jobs can take this path. Never trust model risk labels."""
+    """Only hands-free Run or Live jobs can take this path. Never trust model risk labels."""
     if not job.hands_free or job.guide or getattr(job,"external",False) or not window:
         return False
     goal = job.goal.casefold()

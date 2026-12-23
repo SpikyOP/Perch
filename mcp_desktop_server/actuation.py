@@ -31,10 +31,12 @@ def match_app(entries,query):
     return choices[0] if len(choices)==1 else None
 
 
-def open_app(query,job):
+def open_app(query,job,status=None,human=None):
     """Only Windows registrations can supply the activation target."""
     import pythoncom
+    import win32gui
     from win32com.client import Dispatch
+    origin = win32gui.GetForegroundWindow() if human else None
     pythoncom.CoInitialize()
     try:
         folder = Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
@@ -59,21 +61,26 @@ def open_app(query,job):
         name,ident,path = match
         routine = (job.hands_free and not getattr(job,"external",False) and
                    re.search(r"\b(open|start|launch|run)\b",job.goal,re.I) and
-                   query.casefold() in job.goal.casefold() and
+                   not re.search(r"\b(don['’]t|do not|never|avoid)\b",job.goal,re.I) and
+                   re.search(r"(?<!\w)"+re.escape(query.strip())+r"(?!\w)",job.goal,re.I) and
                    not re.search(r"uninstall|reset|remove|shutdown|restart|install|setup|update|cleanup|delete|format|settings|security",name,re.I))
         if not routine:
             job.ask("Open this installed application?\n"+name+"\n"+ident)
         job.phase = "Before app launch"
+        if status and not human:
+            status("Opening directly through Windows · "+name[:96])
         job.guard.check_listeners()
         job.wait(1)
         selected = folder.ParseName(ident)
         if not selected or describe(selected)!=match:
             raise Interrupted()
-        import win32gui
         job.registration = (ident,path)
-        job.launch_origin = win32gui.GetForegroundWindow()
+        job.launch_origin = origin if human else win32gui.GetForegroundWindow()
         job.check()
-        selected.InvokeVerb()
+        if human:
+            human.launch(name,ident)
+        else:
+            selected.InvokeVerb()
         job.phase = "App launch requested"
         return {"dispatched":True,"verified":False,"registered_name":name,
                 "executable":Path(path).stem if path else ""}
@@ -158,19 +165,33 @@ def perform(controller, job, name, args, speed, verify, track=None):
     duration = SPEED[speed]
 
     def move(end,label):
-        points = list(path(controller.position(),end,duration))
+        start = controller.position()
+        points = list(path(start,end,duration))
+        previous = start
+        changes = 0
         for point in points:
             job.check()
             if getattr(job,"check_pointer",None):
                 job.check_pointer(point if label=="Drag" else None)
-            job.expected = point
-            controller.move(point)
+            # Do not let the polling thread compare the last physical position
+            # with a new expected coordinate before SetCursorPos has run.
+            with job.guard.pointer_lock:
+                job.check()
+                job.expected = point
+                controller.move(point)
             if track:
-                track(controller.position(),label)
+                actual = controller.position()
+                if actual!=previous:
+                    changes += 1
+                previous = actual
+                track(actual,label)
             job.wait(duration/len(points))
         if any(abs(a-b)>2 for a,b in zip(controller.position(),end)):
             raise OSError("Pointer missed target")
         verify()
+        if track:
+            job.motion_samples = getattr(job,"motion_samples",0)+changes
+            job.motion_paths = getattr(job,"motion_paths",0)+1
 
     if name.startswith("mouse_"):
         move((args["x"],args["y"]),"Move")
@@ -187,6 +208,8 @@ def perform(controller, job, name, args, speed, verify, track=None):
             job.check()
             controller.button(button,True)
             try:
+                if name=="mouse_click":
+                    job.click_count = getattr(job,"click_count",0)+1
                 if name=="mouse_drag":
                     move((args["to_x"],args["to_y"]),"Drag")
                 else:

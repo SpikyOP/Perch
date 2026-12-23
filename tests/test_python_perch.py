@@ -24,6 +24,8 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
         with patch("agent_orchestrator.model_router.models",return_value=("voice","fast","deep")):
             self.router = Router("inert-marker")
         self.desktop = Desktop(self.ui,self.guard)
+        # Legacy direct activation fixtures. Human Mode has its own physical tests.
+        self.desktop.human_mode = False
         self.window = compact("window","Document",(0,0,600,500),9)
 
     async def test_planner_connection_failure_is_sanitized(self):
@@ -56,7 +58,7 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
              patch("mcp_desktop_server.server.perception.native_editor",return_value=True), \
              patch("mcp_desktop_server.server.perception.editor_matches",side_effect=checks) as compare:
             result = await Loop(self.router,self.desktop,self.ui).run(self.job,f"Open {app} and type hello world.")
-            launch.assert_called_once_with(app,self.job)
+            launch.assert_called_once_with(app,self.job,self.ui.status)
             compare.assert_called_with(("9",281),"hello world.")
             self.assertEqual("".join(c.args[0] for c in self.desktop.driver.char.call_args_list),"hello world.")
             return result
@@ -155,7 +157,7 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
                      "Open Chrome and create a new tab.","Open Paint and draw a rectangle.",
                      "Open Visual Studio Code then create a tab",'Type "debug the script"'):
             body = self.router.body(goal,[],{"step":8})
-            self.assertEqual((body["model"],body["max_tokens"]),("fast",512))
+            self.assertEqual((body["model"],body["max_tokens"]),("fast",1024))
             self.assertNotIn("reasoning",body)
         for goal in ("Debug the script","Compare two spreadsheets","Open A then B then C then D"):
             body = self.router.body(goal,[],{})
@@ -201,6 +203,24 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def piece(delta,finish=None):
         return dict(id="plan",choices=[dict(index=0,delta=delta,finish_reason=finish)])
+
+    def test_http_requests_single_step(self):
+        for goal in ("Open Calculator and calculate 125 multiplied by 48","Debug the script"):
+            body = self.router.body(goal,[],{})
+            self.assertIs(body["parallel_tool_calls"],False)
+            payload = json.loads(body["messages"][-1]["content"][0]["text"])
+            self.assertIn("single tool call",payload["turn_rule"])
+
+    async def test_bad_action_numbers_discard_whole_stream(self):
+        for numbers,hint in [([0,1,2,3,4],"more than four"),([0,2],"skipped"),
+                             ([0,None],"invalid"),([False],"invalid"),([-1],"invalid")]:
+            calls = [dict(index=i,id="id"+str(i),type="function",
+                          function=dict(name="mouse_click",arguments='{"x":1,"y":2,"button":"left"}'))
+                     for i in numbers]
+            self.streaming([self.piece({"tool_calls":calls},"tool_calls"),"[DONE]"])
+            with self.assertRaisesRegex(ProviderError,hint):
+                await self.router.decide(self.router.body("click",[],{}))
+            self.assertEqual(self.sent_plans,["fast"])
 
     async def test_streamed_tool_fragments(self):
         first = dict(index=0,id="x",type="function",function=dict(name="open_app",arguments='{"app_name":"'))
@@ -459,6 +479,43 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
                 direct.assert_called_once()
                 voice.sound.stream.assert_not_called()
 
+    async def test_live_wait_blocks_only_voice_and_never_reconnects(self):
+        from websockets.exceptions import InvalidStatusCode
+        from websockets.datastructures import Headers
+        for code in (402,429):
+            clock = Mock()
+            clock.monotonic.return_value = 1000
+            self.router.live_until = 0
+            with patch("agent_orchestrator.realtime_voice_client.Direct") as direct, \
+                 patch("agent_orchestrator.realtime_voice_client.time",clock), \
+                 patch("agent_orchestrator.model_router.time",clock):
+                voice = Voice(self.router,self.ui,Mock(),Mock())
+                voice.sound = Mock()
+                direct.return_value.__aenter__.side_effect = InvalidStatusCode(
+                    code,Headers({"retry-after":"120","Private":"hidden"}))
+                with self.assertRaisesRegex(ProviderError,f"HTTP {code}"):
+                    await voice.run()
+                self.assertEqual(self.router.live_remaining(),120)
+                self.assertEqual(self.router.remaining(),0)
+                with self.assertRaisesRegex(ProviderError,"no request sent"):
+                    await Voice(self.router,self.ui,Mock(),Mock()).run()
+                clock.monotonic.return_value = 1120
+                self.assertEqual(self.router.live_remaining(),0)
+                direct.assert_called_once()
+                voice.sound.stream.assert_not_called()
+
+    async def test_live_wait_ignores_ambiguous_or_private_values(self):
+        from websockets.datastructures import Headers
+        from websockets.exceptions import InvalidStatusCode
+        for values in ([],["0"],["-4"],["private"],["4","9"],["1234567"]):
+            with patch("agent_orchestrator.realtime_voice_client.Direct") as direct:
+                headers = Headers([("Retry-After",v) for v in values])
+                direct.return_value.__aenter__.side_effect = InvalidStatusCode(402,headers)
+                with self.assertRaisesRegex(ProviderError,"HTTP 402") as error:
+                    await Voice(self.router,self.ui,Mock(),Mock()).run()
+                self.assertNotIn("private",str(error.exception))
+                self.assertEqual(self.router.live_remaining(),0)
+
     async def test_connect_timeout_never_opens_mic(self):
         with patch("agent_orchestrator.realtime_voice_client.Direct") as direct:
             direct.return_value.__aenter__.side_effect = asyncio.TimeoutError("private")
@@ -649,6 +706,7 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
         control = Control()
         self.addCleanup(control.thread.close)
         control.guard,control.router,control.ui = self.guard,self.router,self.ui
+        control.desktop = self.desktop
         control.ui.guide_mode.return_value = False
         with patch("perch.asyncio.run_coroutine_threadsafe") as schedule:
             control.toggle()
@@ -687,10 +745,63 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(matches_launch([dict(self.window,app="Other",name="Editor")],"Editor","Example Editor"))
         self.assertFalse(matches_launch([],"Editor","Example Editor"))
 
+    def submitted_job(self,goal,review=False):
+        from perch import Control
+        control = Control()
+        self.addCleanup(control.thread.close)
+        control.guard,control.router,control.ui = self.guard,self.router,self.ui
+        control.desktop = self.desktop
+        self.ui.guide_mode.return_value = False
+        with patch("perch.asyncio.run_coroutine_threadsafe") as schedule:
+            self.assertTrue(control.submit(goal,review=review))
+            schedule.call_args.args[0].close()
+        job = self.guard.job
+        job.goal = goal
+        return job
+
+    def test_run_launch_without_prompt(self):
+        for app,goal in (("Calculator","Open Calculator and calculate 125 multiplied by 48."),
+                         ("Editor","Launch Editor")):
+            self.job = self.submitted_job(goal)
+            self.assertTrue(self.job.hands_free)
+            self.assertFalse(hasattr(self.job,"realtime_steps"))
+            self.ui.question.assert_not_called()
+            self.simulate_registered_launch(app)
+
+    def test_run_stops_on_sensitive_steps_without_dialog(self):
+        job = self.submitted_job("Open Editor")
+        self.guard.confirm = Mock()
+        with self.assertRaises(Interrupted):
+            job.ask("Share image?")
+        self.guard.confirm.assert_not_called()
+        self.assertTrue(job.cancel.is_set())
+
+    def test_optional_text_review(self):
+        self.ui.question.return_value = True
+        job = self.submitted_job("Open Editor",review=True)
+        self.ui.question.assert_called_once()
+        self.assertFalse(job.hands_free)
+        self.guard.confirm = Mock(return_value=False)
+        with self.assertRaises(Interrupted):
+            job.ask("Open Editor?")
+        self.guard.confirm.assert_called_once()
+
+    def test_run_denies_unrequested_or_negated_launch(self):
+        for goal in ("Open EditorTools","Don't open Editor"):
+            self.job = self.submitted_job(goal)
+            with self.assertRaises(Interrupted):
+                self.simulate_registered_launch("Editor")
+            self.guard.confirm.assert_not_called()
+
     def test_live_launch_uses_registration_without_approval_window(self):
+        self.job.hands_free = True
+        self.job.goal = "Open Editor"
+        self.simulate_registered_launch("Editor")
+
+    def simulate_registered_launch(self,app):
         import types
         from mcp_desktop_server.actuation import open_app
-        entry = Mock(Name="Editor",Path="suite!editor")
+        entry = Mock(Name=app,Path="suite!editor")
         entry.ExtendedProperty.side_effect = lambda field:"suite!editor" if field.endswith(".ID") else None
         folder = Mock()
         folder.Items.return_value = [entry]
@@ -698,12 +809,11 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
         dispatch = Mock()
         dispatch.return_value.NameSpace.return_value = folder
         modules = {"pythoncom":Mock(),"win32gui":Mock(),"win32com.client":types.SimpleNamespace(Dispatch=dispatch)}
-        self.job.hands_free = True
-        self.job.goal = "Open Editor"
         self.guard.confirm = Mock(return_value=False)
         self.job.wait = lambda seconds:self.job.check()
         with patch.dict("sys.modules",modules):
-            result = open_app("Editor",self.job)
+            result = open_app(app,self.job,self.ui.status)
+        self.ui.status.assert_called_with("Opening directly through Windows · "+app)
         self.assertTrue(result["dispatched"])
         self.guard.confirm.assert_not_called()
         entry.InvokeVerb.assert_called_once_with()
@@ -982,9 +1092,76 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
             await schedule.call_args.args[0]
         self.assertEqual(actions,["open_app","keyboard_hotkey"])
         self.assertEqual(len(sent),4)
-        self.assertIn("New document visible.",sent[-1]["item"]["output"])
+        self.assertIn("final result unverified",sent[-1]["item"]["output"])
+        self.assertIn('"outcome":"unverified"',sent[-1]["item"]["output"])
         self.assertEqual(sent[-1]["item"]["call_id"],"goal")
         self.router.decide.assert_not_awaited()
+
+    async def test_http_planner_keeps_dispatched_button_sequence(self):
+        from unittest.mock import AsyncMock
+        nodes = self.keypad()
+        nodes.append(compact("TextControl","0",(0,90,110,40),9))
+        labels = "One Two Five Multiply Four Eight Equals".split()
+        displays = ["1","12","125","125 ×","4","48","6,000"]
+        activated = []
+        def invoke(hwnd,request):
+            job,node,pos,check = request
+            check(pos)
+            activated.append(node["name"])
+            nodes[-1] = dict(nodes[-1],name=displays[len(activated)-1])
+            return True
+        async def decide(body):
+            obs = json.loads(body["messages"][-1]["content"][0]["text"])["observation"]
+            previous = obs.get("dispatched_inputs",[])
+            self.assertEqual([h["target"] for h in previous],activated)
+            if len(previous)==7:
+                self.assertEqual(obs["tree"][-1]["name"],"6,000")
+                return "Display shows 6,000",[]
+            node = next(n for n in obs["tree"] if n["name"]==labels[len(previous)])
+            return "",[("mouse_click",dict(x=node["cx"],y=node["cy"],button="left"))]
+        self.router.decide = decide
+        with patch("mcp_desktop_server.server.perception.tree",side_effect=lambda active=True:list(nodes)), \
+             patch("mcp_desktop_server.server.perception.still_foreground",return_value=True), \
+             patch("mcp_desktop_server.server.perception.hosted_controls",side_effect=invoke), \
+             patch("agent_orchestrator.autonomous_loop.asyncio.sleep",new=AsyncMock()):
+            result = await Loop(self.router,self.desktop,self.ui).run(self.job,self.job.goal)
+        self.assertEqual(result,"Display shows 6,000")
+        self.assertEqual(activated,labels)
+        self.assertEqual(self.ui.glide.call_count,7)
+        self.guard.confirm.assert_not_called()
+
+    async def test_http_repeat_still_blocked(self):
+        from unittest.mock import AsyncMock
+        click = ("mouse_click",dict(x=30,y=30,button="left"))
+        self.router.decide = AsyncMock(return_value=("",[click]))
+        fake = Mock()
+        fake.call.return_value = [self.window]
+        with self.assertRaisesRegex(ProviderError,"Repeated input"):
+            await Loop(self.router,fake,self.ui).run(self.job,"click")
+        self.assertEqual(sum(c.args[1]=="mouse_click" for c in fake.call.call_args_list),1)
+
+    def test_visual_glide_cancel_and_planning_position(self):
+        from overlay_ui.bridge import Bridge
+        ui = Bridge()
+        ui.control = Mock()
+        ui.control.budget_seconds.return_value = ui.control.live_seconds.return_value = 0
+        ui.move_pointer = Mock()
+        self.job.visual_point = (200,200)
+        self.job.wait = Mock()
+        ui.glide(self.job,(-230,400),"Aim","balanced")
+        ui.aim(self.job,self.window,"Planning")
+        ui.drain()
+        points = [c.args[0] for c in ui.move_pointer.call_args_list]
+        self.assertEqual(points[0],(200,200))
+        self.assertEqual(points[-2:],[(-230,400)]*2)
+        self.assertGreater(len(set(points)),10)
+        def stop(seconds):
+            self.job.cancel.set()
+            self.job.check()
+        self.job.wait = stop
+        with self.assertRaises(Interrupted):
+            ui.glide(self.job,(500,500),"Aim","fast")
+        self.assertEqual(self.job.visual_point,(-230,400))
 
     async def test_direct_keypad_observe_act_verify(self):
         from unittest.mock import AsyncMock
@@ -1275,6 +1452,242 @@ class PythonPerch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["method"],"accessibility")
         self.physical.assert_not_called()
         self.ui.pointer.assert_called_with(self.job,(50,50),"Activate")
+
+    def test_human_mode_default_and_physical_button(self):
+        with patch("mcp_desktop_server.server.sys.platform","win32"):
+            self.desktop = Desktop(self.ui,self.guard)
+        self.assertTrue(self.desktop.human_mode)
+        self.click_fixture(AssertionError("unexpected direct activation"))
+        self.physical.assert_called_once()
+        self.assertEqual(self.physical.call_args.args[2],"mouse_click")
+        self.assertTrue(self.job.human_mode)
+
+    def test_human_mode_blocks_shell_and_guide_input(self):
+        self.desktop.human_mode = True
+        with patch("mcp_desktop_server.server.execute") as execute:
+            with self.assertRaises(Interrupted):
+                self.desktop.call(self.job,"shell_exec",argv=["example"])
+            execute.assert_not_called()
+        self.job.guide = True
+        with patch("mcp_desktop_server.server.open_app") as launch:
+            with self.assertRaises(Interrupted):
+                self.desktop.call(self.job,"open_app",app_name="Editor")
+            launch.assert_not_called()
+
+    def test_search_nested_labels(self):
+        from mcp_desktop_server.human import result_button
+        from mcp_desktop_server.perception import decode_search
+        for role,title,parts in [
+                ("ListItem","",["Best match","Photo Studio","App"]),
+                ("Group","Photo Studio",["Desktop app"]),
+                ("Custom","Photo Studio, App, Press right to switch preview",[]),
+                ("Button","Photo Studio",["Photo Studio","Microsoft Store app"])]:
+            rows = decode_search([[role,title,10,20,140,60,parts]],42)
+            self.assertEqual(result_button(rows,"Photo Studio")["cx"],80)
+
+    def test_search_separate_suggestions_are_never_merged(self):
+        from mcp_desktop_server.human import result_button
+        from mcp_desktop_server.perception import decode_search
+        rows = decode_search([["ListItem","Writer",10,20,100,30,["Web"]],
+                              ["ListItem","Other",10,50,100,30,["App"]],
+                              ["Button","",10,80,100,30,["Writer","App","Uninstall"]]],42)
+        self.assertIsNone(result_button(rows,"Writer"))
+
+    @patch("mcp_desktop_server.search_ocr.visible_match",return_value=None)
+    def test_search_read_failure_stays_in_search(self,ocr):
+        from mcp_desktop_server.human import Human
+        self.job.launch_origin = 9
+        self.job.wait = lambda _:self.job.check()
+        self.desktop.driver = Mock()
+        shell = Human(self.desktop,self.job)
+        shell.start_search = Mock(return_value=((81,42),self.job.check))
+        gui = Mock()
+        gui.GetForegroundWindow.return_value = 9
+        with patch.dict("sys.modules",{"win32gui":gui}), patch(
+                "mcp_desktop_server.human.perception.hosted_controls",side_effect=RuntimeError()), patch(
+                "mcp_desktop_server.human.os.startfile",create=True) as launch:
+            with self.assertRaises(Interrupted):
+                shell.launch("Writer","id")
+            launch.assert_not_called()
+        self.assertIn("accessibility read failed",self.job.stop_reason)
+        self.desktop.driver.key.assert_not_called()
+        self.desktop.driver.button.assert_not_called()
+
+    def test_number_readout_evidence(self):
+        from agent_orchestrator.autonomous_loop import visible_result
+        def screen(label):
+            return [self.window, compact("TextControl",label,(0,0,40,30),9)]
+        for answer in ("6000","VISIBLE: 6,000"):
+            self.assertTrue(visible_result(answer,screen("0"),screen("Display is 6,000")).verified)
+            self.assertFalse(visible_result(answer,screen("6000"),screen("Display is 6,000")).verified)
+            for unrelated in ("6,000 results","Display is 60,000","6,00","6000 + 1"):
+                self.assertFalse(visible_result(answer,screen("0"),screen(unrelated)).verified)
+
+    def test_search_layouts(self):
+        from mcp_desktop_server.human import result_button
+        for name in ("Best match, Photo Lab, App","Photo Lab – Desktop app","App: Photo Lab",
+                     "Photo Lab, Trusted Microsoft Store app","Photo Lab · System app"):
+            row = compact("DataItemControl",name,(0,0,90,30),9)
+            self.assertEqual(result_button([row],"Photo Lab"),row)
+        for name in ("Photo Lab","Photo Lab, Web","Photo Lab App installer","Photo Lab, App, Run as administrator"):
+            self.assertIsNone(result_button([dict(row,name=name)],"Photo Lab"))
+
+    def test_delayed_search_revalidates_before_click(self):
+        from mcp_desktop_server.human import Human
+        self.job.launch_origin = 9
+        self.job.wait = lambda _:self.job.check()
+        self.desktop.driver = Mock()
+        shell = Human(self.desktop,self.job)
+        shell.start_search = Mock(return_value=((81,42),Mock()))
+        shell.click = Mock(side_effect=lambda p,l,c,v:v())
+        row = compact("ListItemControl","Best match, Studio, App",(30,60,100,40),81)
+        gui = Mock()
+        gui.GetForegroundWindow.return_value = 9
+        gui.WindowFromPoint.return_value = 81
+        with patch.dict("sys.modules",{"win32gui":gui}), patch(
+                "mcp_desktop_server.human.perception.hosted_controls",
+                side_effect=[[],[row],[row],[row],[dict(row,cx=120)]]):
+            shell.launch("Studio","id")
+            self.assertEqual(shell.click.call_args.args[0],(80,80))
+            with self.assertRaises(Interrupted):
+                shell.launch("Studio","id")
+
+    def test_result_evidence(self):
+        from agent_orchestrator.autonomous_loop import visible_result
+        old = [self.window, compact("TextControl","0",(0,0,30,30),9)]
+        new = [self.window,dict(old[1],name="6,000")]
+        self.assertTrue(visible_result("VISIBLE: 6,000",old,new).verified)
+        for answer in ("Done","VISIBLE: 0","VISIBLE: 7000","Not VISIBLE: 6,000"):
+            self.assertFalse(visible_result(answer,old,new).verified)
+        self.assertFalse(visible_result("VISIBLE: 6,000",new,new).verified)
+        self.assertFalse(visible_result("VISIBLE: 6,000",old,[self.window,dict(new[1],role="ButtonControl")]).verified)
+
+    async def test_truncation_diagnostic(self):
+        self.streaming([self.piece({"content":"partial"},"length"),"[DONE]"])
+        with self.assertRaisesRegex(ProviderError,"output limit"):
+            await self.router.decide(self.router.body("navigate",[],{}))
+        self.assertEqual(len(self.sent_plans),1)
+
+    def test_focus_switched_during_hit_test(self):
+        from mcp_desktop_server import perception
+        gui = Mock()
+        gui.GetForegroundWindow.side_effect = [9,12]
+        gui.WindowFromPoint.return_value = 9
+        with patch.dict("sys.modules",{"win32gui":gui}), patch.object(perception,"window_owner",return_value=4):
+            self.assertFalse(perception.still_foreground(dict(self.window,pid=4),(50,50)))
+
+    async def test_reviewed_visual_fallback_once(self):
+        self.job.human_mode = True
+        self.guard.confirm = Mock(return_value=True)
+        img = Crops().encode(Image.new("RGB",(40,40)),(5,5),1)
+        sent = []
+        async def decide(body):
+            sent.append(body)
+            if len(sent)==1:
+                return "",[("screen_capture_region",dict(x=5,y=5,w=40,h=40,scale=1))]
+            return "A dark square",[]
+        self.router.decide = decide
+        with patch("mcp_desktop_server.server.perception.tree",return_value=[self.window]), patch(
+                "mcp_desktop_server.server.perception.Crops.capture",return_value=img.copy()):
+            await Loop(self.router,self.desktop,self.ui).run(self.job,"Describe the canvas")
+        self.guard.confirm.assert_called_once()
+        self.assertEqual([b["model"] for b in sent],["fast","deep"])
+        self.assertNotIn(img["jpeg"],str(sent[0]))
+        self.assertIn(img["jpeg"],str(sent[1]))
+
+    def test_hands_free_no_visual_capture(self):
+        self.job.hands_free = True
+        with patch("mcp_desktop_server.server.perception.tree",return_value=[self.window]), patch(
+                "mcp_desktop_server.server.perception.Crops.capture") as capture:
+            with self.assertRaises(Interrupted):
+                self.desktop.call(self.job,"screen_capture_region",x=0,y=0,w=200,h=200,scale=1)
+            capture.assert_not_called()
+
+    def test_covered_reviewed_crop_discarded(self):
+        nodes = [dict(self.window,win32=True)]
+        self.guard.confirm = Mock(return_value=True)
+        with patch("mcp_desktop_server.server.perception.tree",return_value=nodes), patch(
+                "mcp_desktop_server.server.perception.still_foreground",side_effect=[True]*9+[False]), patch(
+                "mcp_desktop_server.server.perception.Crops.capture",return_value={"jpeg":"fake"}) as capture:
+            with self.assertRaises(Interrupted):
+                self.desktop.call(self.job,"screen_capture_region",x=0,y=0,w=200,h=200,scale=1)
+            capture.assert_called_once()
+            self.guard.confirm.assert_called_once()
+
+    def test_human_search_results_require_app_category(self):
+        from mcp_desktop_server.human import result_button
+        target = compact("ListItemControl","Writer, App",(10,5,50,40),7)
+        other = dict(target,name="Writer, Web")
+        self.assertEqual(result_button([target,other],"Writer"),target)
+        self.assertIsNone(result_button([other],"Writer"))
+        self.assertIsNone(result_button([target],"Write"))
+        with self.assertRaises(Interrupted):
+            result_button([target,target],"Writer")
+
+    def test_pointer_summary_samples_real_positions(self):
+        driver = Mock()
+        driver.position.return_value = (0,0)
+        def move(point):
+            driver.position.return_value = point
+        driver.move.side_effect = move
+        self.job.wait = lambda _:self.job.check()
+        perform(driver,self.job,"mouse_click",dict(x=420,y=240),"balanced",self.job.check,Mock())
+        self.assertEqual(self.job.motion_paths,1)
+        self.assertGreater(self.job.motion_samples,10)
+        self.assertEqual(self.job.click_count,1)
+
+    @patch("mcp_desktop_server.search_ocr.visible_match",return_value=None)
+    def test_human_missing_result_never_blindly_presses_enter(self,ocr):
+        from mcp_desktop_server.human import Human
+        self.job.launch_origin = 9
+        self.job.wait = lambda _:self.job.check()
+        self.desktop.driver = Mock()
+        shell = Human(self.desktop,self.job)
+        shell.start_search = Mock(return_value=((23,5),self.job.check))
+        gui = Mock()
+        gui.GetForegroundWindow.return_value = 9
+        with patch.dict("sys.modules",{"win32gui":gui}), \
+             patch("mcp_desktop_server.human.perception.hosted_controls",return_value=[]):
+            with self.assertRaises(Interrupted):
+                shell.launch("Writer","registered")
+        self.assertIn("Search left open",self.job.stop_reason)
+        self.desktop.driver.key.assert_not_called()
+        self.desktop.driver.button.assert_not_called()
+
+    def test_human_focus_change_never_clicks(self):
+        from mcp_desktop_server.human import Human
+        self.desktop.driver = Mock()
+        self.desktop.driver.position.return_value = (0,0)
+        self.job.wait = lambda _:self.job.check()
+        shell = Human(self.desktop,self.job)
+        gui = Mock()
+        gui.GetForegroundWindow.side_effect = [4,4,4,5]
+        with patch.dict("sys.modules",{"win32gui":gui}), \
+             patch("mcp_desktop_server.human.perception.window_owner",return_value=8), \
+             patch("mcp_desktop_server.human.caption_point",return_value=(140,40)), \
+             patch("mcp_desktop_server.human.ready"):
+            with self.assertRaises(Interrupted):
+                shell.focus(dict(window="9",pid=8,app="Viewer"))
+        self.desktop.driver.button.assert_not_called()
+
+    def test_human_launch_never_replays_directly(self):
+        from mcp_desktop_server.actuation import open_app
+        self.job.hands_free = True
+        self.job.goal = "Open Editor"
+        self.job.wait = lambda _:self.job.check()
+        entry = Mock(Name="Editor",Path="suite!editor")
+        entry.ExtendedProperty.side_effect = lambda field:"suite!editor" if field.endswith(".ID") else None
+        client = Mock()
+        folder = client.Dispatch.return_value.NameSpace.return_value
+        folder.Items.return_value = [entry]
+        folder.ParseName.return_value = entry
+        human = Mock()
+        human.launch.side_effect = Interrupted()
+        with patch.dict("sys.modules",{"pythoncom":Mock(),"win32gui":Mock(),"win32com.client":client}):
+            with self.assertRaises(Interrupted):
+                open_app("Editor",self.job,self.ui.status,human)
+        human.launch.assert_called_once_with("Editor","suite!editor")
+        entry.InvokeVerb.assert_not_called()
 
     def test_unsupported_button_shared_mouse_once(self):
         self.click_fixture(lambda *args:False)

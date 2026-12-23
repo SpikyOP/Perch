@@ -7,7 +7,7 @@ from urllib.parse import quote
 from websockets.legacy.client import Connect
 from websockets.exceptions import ConnectionClosed, InvalidStatusCode
 from prompts.master_mcp_prompt import MASTER_MCP_SYSTEM_PROMPT
-from .model_router import VOICE_TOOLS,WS,ProviderError,compact
+from .model_router import VOICE_TOOLS,WS,ProviderError,compact,retry_seconds
 from .realtime_steps import RealtimeSteps
 
 
@@ -20,7 +20,7 @@ def rejection(status):
     hint = {
         400:"Check the voice model and route. Check OpenRouter availability.",
         401:"Key rejected. Restart Perch and re-enter your OpenRouter key.",
-        402:"Check OpenRouter credits and key spending limits.",
+        402:"Live budget declined. Check available credits, pending holds and key limits. Text uses a separate request.",
         403:"Check workspace Realtime access and account policy.",
         404:"Voice route or model unavailable. Check OpenRouter availability.",
         407:"Your network proxy requires authentication.",
@@ -171,9 +171,15 @@ class Voice:
         self.last = time.monotonic()
 
     async def run(self):
+        if self.router.live_remaining():
+            raise ProviderError("Live waiting for retry interval · no request sent")
         try:
             await self.connect()
         except InvalidStatusCode as exc:
+            if exc.status_code in (402,429):
+                seconds = retry_seconds(exc.headers)
+                if seconds:
+                    self.router.live_until = time.monotonic()+seconds
             raise ProviderError(rejection(exc.status_code)) from None
         except asyncio.TimeoutError:
             raise ProviderError("Live timeout · "+self.phase) from None

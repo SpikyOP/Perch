@@ -81,6 +81,7 @@ class Desktop:
         self.driver = None
         self.lock = threading.Lock()
         self.speed = "balanced"
+        self.human_mode = sys.platform=="win32"
 
     def call(self,job,name,**args):
         # In-process MCP client uses the same tools/call handler as the stdio bridge.
@@ -116,7 +117,11 @@ class Desktop:
             if nodes[0].get("win32") and not perception.own_foreground():
                 job.stop_reason = "Focus left Perch during approval"
                 raise Interrupted()
-            perception.focus(nodes[0]["window"])
+            if getattr(job,"human_mode",False):
+                from .human import Human
+                Human(self,job).focus(nodes[0])
+            else:
+                perception.focus(nodes[0]["window"])
             job.wait(.22)
         job.phase = "Checking window and controls after review"
         if perception.tree()!=nodes:
@@ -124,6 +129,8 @@ class Desktop:
             raise Interrupted()
 
     def run(self,job,name,a):
+        if not hasattr(job,"human_mode"):
+            job.human_mode = self.human_mode
         if name=="os_get_accessibility_tree":
             return perception.tree(a["active_window_only"])
         if name=="screen_capture_region":
@@ -136,9 +143,19 @@ class Desktop:
             if any(n["name"] and x<=n["cx"]<x+w and y<=n["cy"]<y+h for n in nodes[1:]):
                 raise ValueError("Use labelled controls")
             self.ui.post(self.ui.end_pointer,True)
-            job.ask(f"Share an image of the unlabelled region ({x}, {y}), {w} × {h}?")
+            job.ask(f"Share the visible pixels at ({x}, {y}), {w} × {h} with OpenRouter and the vision provider once? Covering windows may be included.")
             self.restore(job,nodes)
-            return job.crops.capture(**a)
+            def check_crop():
+                job.check()
+                if nodes[0].get("win32") and not all(
+                        perception.still_foreground(nodes[0],(u,v))
+                        for u in (x,x+w//2,x+w-1) for v in (y,y+h//2,y+h-1)):
+                    job.stop_reason = "Region covered or focus changed. No image sent."
+                    raise Interrupted()
+            check_crop()
+            result = job.crops.capture(**a)
+            check_crop()
+            return result
         if name=="session_pause_mic":
             self.ui.mute()
             return True
@@ -150,6 +167,9 @@ class Desktop:
             return True
         self.guard.check_listeners()
         if job.guide:
+            raise Interrupted()
+        if job.human_mode and name=="shell_exec":
+            job.stop_reason = "Human Mode requires visible desktop actions"
             raise Interrupted()
         job.budget -= 1
         if job.budget<0:
@@ -165,8 +185,11 @@ class Desktop:
                         or a["app_name"].casefold() not in job.goal.casefold()):
                     job.stop_reason = "Cannot verify app switch"
                     raise Interrupted()
-            self.ui.status("Checking installed application · "+a["app_name"][:96])
-            return open_app(a["app_name"],job)
+            self.ui.status("Finding Start menu registration · "+a["app_name"][:96])
+            if job.human_mode:
+                from .human import Human
+                return open_app(a["app_name"],job,self.ui.status,Human(self,job))
+            return open_app(a["app_name"],job,self.ui.status)
         nodes = perception.tree()
         if getattr(job,"observation",nodes)!=nodes:
             raise Interrupted()
@@ -210,12 +233,14 @@ class Desktop:
                     points.append((a["to_x"],a["to_y"]))
                 self.ui.avoid(node if name=="window_focus" else nodes[0],points)
         avoid_target()
-        if name=="window_focus":
+        if name=="window_focus" and not job.human_mode:
             self.ui.aim(job,node,"Focus")
         elif keyboard:
             self.ui.aim(job,node,"Type" if name=="keyboard_type" else "Shortcut")
-        elif name.startswith("mouse"):
-            self.ui.pointer(job,tuple(pos),"Aim")
+        direct_button = (not job.human_mode and name=="mouse_click" and a["button"]=="left" and nodes[0].get("win32")
+                         and node["role"].casefold() in {"button","buttoncontrol"} and node["name"])
+        if direct_button:
+            self.ui.glide(job,tuple(pos),"Aim",self.speed)
         self.ui.overlay(box,pos,name.replace("_"," "),"warning" if risk else "action")
         if risk:
             job.phase = "Waiting for approval"
@@ -235,9 +260,12 @@ class Desktop:
             job.wait(1)
         else:
             job.wait(.3)
+        if job.human_mode and name.startswith("mouse"):
+            self.ui.clear_target(job)
         def check_pointer(point):
             if not perception.still_foreground(nodes[0],point):
-                job.stop_reason = "Focus changed or another window covers the target"
+                job.stop_reason = ("Pointer target covered or moved" if point is not None and
+                                   perception.still_foreground(nodes[0]) else "Foreground window or owner changed")
                 raise Interrupted()
         def verify():
             job.check()
@@ -258,6 +286,9 @@ class Desktop:
                     raise Interrupted()
                 if name.startswith("mouse") and nodes[0].get("win32"):
                     check_pointer(job.expected or pos)
+                    if job.expected and self.driver and tuple(self.driver.position())!=tuple(job.expected):
+                        job.stop_reason = "Pointer moved during target verification"
+                        raise Interrupted()
             job.check()
         verify()
         dictation = name=="keyboard_type" and getattr(job,"blank_editor",False)
@@ -269,15 +300,18 @@ class Desktop:
         if name=="window_focus":
             if node not in perception.tree(False):
                 raise Interrupted()
-            perception.focus(a["window"])
+            if job.human_mode:
+                from .human import Human
+                Human(self,job).focus(node)
+            else:
+                perception.focus(a["window"])
             job.wait(.25)
             current = perception.tree()
             if not current or any(current[0].get(k)!=node.get(k) for k in ("window","pid","app")):
                 raise Interrupted()
             self.ui.avoid(current[0])
         else:
-            if (name=="mouse_click" and a["button"]=="left" and nodes[0].get("win32")
-                    and node["role"].casefold() in {"button","buttoncontrol"} and node["name"]):
+            if direct_button:
                 job.phase = "Checking accessible button"
                 def before_invoke(point):
                     check_pointer(point)
@@ -298,6 +332,9 @@ class Desktop:
                 job.phase = "During "+name.replace("_"," ")+" dispatch · check result"
                 track = None
                 if name.startswith("mouse_"):
+                    if getattr(job,"visual_point",None) is not None:
+                        self.ui.glide(job,tuple(self.driver.position()),"Shared mouse",self.speed)
+                        verify()
                     if nodes[0].get("win32"):
                         job.check_pointer = check_pointer
                     track = lambda point,label:self.ui.pointer(job,point,label)
@@ -305,7 +342,7 @@ class Desktop:
             finally:
                 job.expected = None
                 job.check_pointer = None
-                if name.startswith("mouse_"):
+                if name.startswith("mouse_") and getattr(job,"external",False):
                     self.ui.pointer(job,None,None)
         job.phase = name.replace("_"," ")+" dispatched · result unverified"
         if dictation:

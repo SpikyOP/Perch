@@ -53,8 +53,14 @@ class Control:
     def speed(self,value):
         self.desktop.speed = value
 
+    def human_mode(self,enabled):
+        self.desktop.human_mode = bool(enabled) and sys.platform=="win32"
+
     def budget_seconds(self):
         return self.router.remaining() if self.router else 0
+
+    def live_seconds(self):
+        return self.router.live_remaining() if self.router else 0
 
     def budget_blocked(self):
         if not self.budget_seconds():
@@ -90,13 +96,15 @@ class Control:
         self.live = False
         self.ui.post(self.ui.mic_off)
 
-    def submit(self,text):
+    def submit(self,text,review=False):
         if self.transport or not text.strip() or self.budget_blocked() or not self.get_router():
             return False
         self.stop()
-        if not self.ui.question("Send this request and accessible names, controls and window titles to OpenRouter and routed providers for up to 12 turns? Usage may be billed. Focus the target in 3 seconds. Routine controls run automatically. Images and sensitive actions require review.\n\n"+text):
+        if review and not self.ui.question("Send this request and accessible names, controls and window titles to OpenRouter and routed providers for up to 12 turns? Usage may be billed. Focus the target in 3 seconds. Routine controls run automatically. Images and sensitive actions require review.\n\n"+text):
             return False
         job = self.guard.begin(120,self.ui.guide_mode())
+        job.human_mode = self.desktop.human_mode
+        job.hands_free = not review
         job.selecting = True
         self.ui.status("Focus your target · starting in 3 seconds")
         self.work = asyncio.run_coroutine_threadsafe(self.run(job,text,None,3),self.thread)
@@ -123,16 +131,20 @@ class Control:
             self.ui.status("Task stopped · "+type(e).__name__+" · "+job.phase)
         finally:
             job.cancel.set()
-            self.ui.post(self.ui.finish_task)
+            self.ui.post(self.ui.finish_task,job)
 
     def toggle(self):
         if self.live:
             self.stop()
             return
+        if self.live_seconds():
+            self.ui.status("Live waiting for retry interval · no request sent")
+            return
         if self.budget_blocked() or not self.get_router():
             return
         self.stop()
         guide = self.ui.guide_mode()
+        human = self.desktop.human_mode
         # The Start Live button and adjacent disclosure authorize this session.
         self.live = True
         self.hands_free = not guide
@@ -142,6 +154,7 @@ class Control:
         async def dispatch(goal,first):
             if self.live and self.epoch==epoch:
                 job = self.guard.begin(120,guide)
+                job.human_mode = human
                 job.hands_free = self.hands_free
                 job.live_session = True
                 if voice and not voice.live_protocol and not complex_task(goal):

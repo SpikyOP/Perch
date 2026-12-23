@@ -2,9 +2,12 @@ import queue
 import threading
 import sys
 
-LIVE_NOTICE = ("Start Live shares continuous mic audio, requests and desktop labels with OpenRouter and its providers "
-               "for up to 2 min. Usage may be billed. Anyone nearby can direct routine actions unless Guide is on. "
-               "Hands-free stops on sensitive steps or image requests.")
+LIVE_NOTICE = ("Run / Enter shares your request, window titles and controls with OpenRouter and its providers "
+               "for up to 12 turns. Start Live also shares continuous mic audio for up to 2 min. Usage may be billed. "
+               "Routine actions run automatically unless Guide is on. Nearby voices can direct Live. "
+               "Sensitive steps and images stop unless you choose Review text before Run."
+               + (" Human Mode uses your mouse and Windows Search, which may send app names online. Search OCR reads pixels locally."
+                  if sys.platform=="win32" else ""))
 
 
 def placement(panel,areas,target,points):
@@ -48,6 +51,7 @@ class Bridge:
         self.pending = None
         self.avoidance = None
         self.last_seconds = 0
+        self.live_wait = 0
 
     def avoid(self,window,points=()):
         x,y = window["x"],window["y"]
@@ -81,29 +85,68 @@ class Bridge:
             areas = [bounds(s.availableGeometry()) for s in QApplication.screens()]
             self.move(*placement(bounds(self.frameGeometry()),areas,target,points))
 
-    def finish_task(self):
+    def finish_task(self,job):
+        if getattr(self,"pointer_owner",job) is not job:
+            return
         self.avoidance = None
         self.end_pointer(True)
+        if (getattr(job,"motion_paths",0) and self.control.guard.job is job
+                and getattr(job,"human_mode",False)):
+            summary = (f"Pointer · {job.motion_paths} paths · {job.motion_samples} position changes"
+                       f" · {getattr(job,'click_count',0)} clicks")
+            label = self.message
+            if hasattr(self,"root"):
+                label.config(text=label.cget("text")+"\n"+summary)
+            else:
+                label.setText(label.text()+"\n"+summary)
+                self.adjustSize()
 
     def aim(self,job,window,label):
         if job.guide:
             return
-        if window:
+        last = getattr(job,"visual_point",None)
+        if label=="Planning" and last is not None:
+            point = last
+        elif window:
             point = (window["x"]+min(32,window["width"]//2),window["y"]+min(48,window["height"]//2))
         elif sys.platform=="win32":
             import win32api
             point = win32api.GetCursorPos()
         else:
             return
-        self.pointer(job,point,label)
+        if label in {"Focus","Type","Shortcut"}:
+            self.glide(job,point,label,self.control.desktop.speed)
+        else:
+            self.pointer(job,point,label)
+
+    def glide(self,job,point,label,speed):
+        """Animate only the overlay from a desktop worker, leaving OS input alone."""
+        from math import dist
+        from mcp_desktop_server.actuation import SPEED,path
+        job.check()
+        start = getattr(job,"visual_point",None)
+        if start is None and sys.platform=="win32":
+            import win32api
+            start = win32api.GetCursorPos()
+        if start is None or start==point:
+            self.pointer(job,point,label)
+            return
+        duration = SPEED[speed]*min(1.6,.48+dist(start,point)/850)
+        frames = list(path(start,point,duration))
+        self.pointer(job,start,label)
+        for frame in frames:
+            job.wait(duration/len(frames))
+            self.pointer(job,frame,label)
 
     def post(self,func,*args):
         self.queue.put((func,args))
 
     def drain(self):
         seconds = self.control.budget_seconds()
-        if seconds!=self.last_seconds:
+        live_wait = self.control.live_seconds()
+        if (seconds,live_wait)!=(self.last_seconds,self.live_wait):
             self.last_seconds = seconds
+            self.live_wait = live_wait
             self.show_budget(seconds)
         for _ in range(60):
             try:
@@ -111,6 +154,13 @@ class Bridge:
             except queue.Empty:
                 return
             fn(*args)
+
+    def wait_message(self):
+        if self.last_seconds:
+            return f"Budget reserved · {self.last_seconds} s left · no automatic retry"
+        if self.live_wait:
+            return f"Live only · {self.live_wait} s left · no automatic retry"
+        return "Wait complete · start a new request when ready"
 
     def status(self,text,model=None):
         self.post(self.display,text,model)
@@ -121,9 +171,30 @@ class Bridge:
     def overlay(self,elements,cursor_pos,status_text,mode):
         self.post(self.draw,elements,cursor_pos,status_text[:80],mode)
 
+    def clear_target(self,job):
+        """Dismiss the target annotation on the UI thread before hit testing."""
+        ready = threading.Event()
+        def clear():
+            if self.glass is not None:
+                if hasattr(self,"root"):
+                    self.glass.withdraw()
+                else:
+                    self.glass.hide()
+            ready.set()
+        self.post(clear)
+        while not ready.wait(.025):
+            job.check()
+        job.check()
+
     def pointer(self,job,point,label):
         # Only the UI thread may touch the transparent pointer window.
+        if point is not None:
+            job.visual_point = tuple(point)
+            if not job.cancel.is_set():
+                self.pointer_owner = job
         def render():
+            if getattr(self,"pointer_owner",job) is not job:
+                return
             if point is None or job.cancel.is_set():
                 self.end_pointer(job.cancel.is_set())
             else:
